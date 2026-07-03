@@ -532,10 +532,56 @@
   .modal .mrow { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 
   /* ---- config / log ---- */
-  #cfgText { width: 100%; height: 420px; background: var(--panel); color: var(--text); border: 1px solid var(--border);
+  #cfgText, #mcpText { width: 100%; height: 420px; background: var(--panel); color: var(--text); border: 1px solid var(--border);
              border-radius: 12px; padding: 14px; font: 12.5px/1.6 var(--mono); outline: none; resize: vertical; }
-  #cfgText:focus { border-color: var(--accent); }
-  #cfgMsg { font-size: 12px; margin-left: 10px; }
+  #cfgText:focus, #mcpText:focus { border-color: var(--accent); }
+  #cfgMsg, #mcpMsg { font-size: 12px; margin-left: 10px; }
+  /* ---- pagina Server MCP: una card per server, layout a righe compatte ---- */
+  #mcpForm { display: flex; flex-direction: column; gap: 12px; max-width: 780px; }
+  #mcpForm .card { padding: 14px 16px; }
+  .mcpHead { display: flex; gap: 10px; align-items: center; }
+  .mcpHead .mcpName { flex: 1; min-width: 0; font-weight: 600; }
+  .mcpHead select { background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+                    border-radius: 8px; padding: 6px 9px; font-size: 12.5px; outline: none; flex-shrink: 0; }
+  .mcpHead select:focus { border-color: var(--accent); }
+  .mcpRow { display: flex; gap: 12px; align-items: flex-start; margin-top: 10px; }
+  .mcpRow > .fl { flex: 0 0 96px; padding-top: 8px; font-size: 12.5px; color: var(--dim); }
+  .mcpRow input[type=text], .mcpHead input[type=text] {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 8px;
+    padding: 7px 10px; font: 12.5px var(--mono); outline: none; }
+  .mcpRow input[type=text]:focus, .mcpHead input[type=text]:focus { border-color: var(--accent); }
+  .mcpRow > input[type=text] { flex: 1; min-width: 0; }
+  .mcpList { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+  .mcpItem { display: flex; gap: 6px; }
+  .mcpItem input { flex: 1; min-width: 0; }
+  .mcpItem input.mcpEnvKey { flex: 0 0 34%; }
+  .mcpIconBtn { flex: 0 0 28px; width: 28px; height: 31px; padding: 0; display: inline-flex; align-items: center;
+                justify-content: center; color: var(--dim); background: transparent; border: none;
+                border-radius: 8px; cursor: pointer; font-size: 13px; }
+  .mcpIconBtn:hover { color: var(--err); background: var(--panel2); }
+  .mcpAddInline { align-self: flex-start; font-size: 12px; }
+  .mcpEmpty { color: var(--dim); font-size: 13px; padding: 14px 2px; }
+  /* ---- picker remoto: sfoglia le cartelle del server quando manca il dialogo nativo ---- */
+  #dirPickOverlay { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 60;
+                    display: none; align-items: center; justify-content: center; }
+  #dirPickOverlay.on { display: flex; }
+  .dpModal { width: min(580px, 92vw); }
+  .dpBar { display: flex; gap: 8px; margin-bottom: 10px; }
+  .dpBar input { flex: 1; min-width: 0; background: var(--panel2); color: var(--text);
+                 border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px;
+                 font: 12.5px var(--mono); outline: none; }
+  .dpBar input:focus { border-color: var(--accent); }
+  #dpList { max-height: 46vh; overflow: auto; border: 1px solid var(--border);
+            border-radius: 10px; margin-bottom: 6px; }
+  .dpItem { padding: 8px 12px; font: 12.5px var(--mono); cursor: pointer;
+            border-bottom: 1px solid var(--border); white-space: nowrap;
+            overflow: hidden; text-overflow: ellipsis; }
+  .dpItem:last-child { border-bottom: none; }
+  .dpItem:hover { background: var(--panel2); }
+  .dpItem.dim { color: var(--dim); cursor: default; }
+  .dpItem.dim:hover { background: transparent; }
+  .dpMsgRow { min-height: 18px; margin-bottom: 8px; }
+  #dpMsg { color: var(--err); font-size: 12px; }
   /* form di configurazione */
   .cfgBlockTitle { margin: 22px 0 12px; font-size: 12px; color: var(--dim); text-transform: uppercase; letter-spacing: .8px; }
   .cfgAcc { border-top: 1px solid var(--border); margin-top: 26px; padding-top: 8px; }
@@ -634,6 +680,7 @@
   <div class="nav" data-p="research" onclick="go('research')"><svg class="uiIcon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/><path d="M8 11h6M11 8v6"/></svg> Ricerca</div>
   <div class="nav" data-p="skills" onclick="go('skills')"><svg class="uiIcon" viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12 4 7.5"/></svg> Skills</div>
   <div class="nav" data-p="models" onclick="go('models')"><svg class="uiIcon" viewBox="0 0 24 24"><path d="M4 7h16v10H4z"/><path d="M8 11h8M8 14h5M7 20h10M9 4h6"/></svg> Modelli</div>
+  <div class="nav" data-p="mcp" onclick="go('mcp')"><svg class="uiIcon" viewBox="0 0 24 24" style="stroke-width:1.5"><path d="m3.5 11.75l8.172-8.171a2.828 2.828 0 1 1 4 4m0 0L9.5 13.75m6.172-6.171a2.828 2.828 0 0 1 4 4l-6.965 6.964a1 1 0 0 0 0 1.414L14 21.25"/><path d="m17.5 9.75l-6.172 6.171a2.829 2.829 0 0 1-4-4L13.5 5.749"/></svg> Server MCP</div>
   <div class="nav" data-p="config" onclick="go('config')"><svg class="uiIcon" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg> Impostazioni</div>
   <div class="nav" data-p="logs" onclick="go('logs')"><svg class="uiIcon" viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 12h6M10 16h6"/></svg> Log</div>
   <div class="nav" data-p="info" onclick="go('info')"><svg class="uiIcon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg> Info</div>
@@ -742,7 +789,8 @@
       <span class="lanMain">Accesso LAN</span>
       <label class="sw"><input type="checkbox" id="lanToggle"><span class="tk"></span></label>
       <span class="lanDetail" id="lanDetail">solo localhost</span>
-      <span class="warn" id="lanWarn" style="display:none">Chiunque sulla rete locale puo usare chat e agent. Attivalo solo su reti fidate e riapri Studio per applicare.</span>
+      <button id="btnLanRelaunch" style="display:none" title="Riavvia solo Studio: i modelli restano attivi">↻ Riavvia Studio</button>
+      <span class="warn" id="lanWarn" style="display:none">Chiunque sulla rete locale puo usare chat e agent. Attivalo solo su reti fidate e riavvia Studio per applicare.</span>
     </div>
     <div class="cards" id="srvCards"></div>
     <h1 style="margin-top:28px">Setup doctor</h1>
@@ -813,6 +861,24 @@
       <button class="primary" id="btnCfgSave">Salva</button>
       <button id="btnCfgReload">Ricarica</button>
       <span id="cfgMsg"></span>
+    </div>
+  </div></div>
+
+  <!-- ============ SERVER MCP ============ -->
+  <div class="page" id="mcpPage"><div class="pad">
+    <div style="display:flex; align-items:baseline; gap:12px">
+      <h1 id="mcpTitle">Server MCP</h1>
+      <span style="flex:1"></span>
+      <button id="btnMcpMode" title="Modifica il file a mano">{ } JSON</button>
+    </div>
+    <div class="sub" id="mcpSub">~/.ccllrun/mcp_servers.json — attivi dalla prossima chat avviata da Studio, nessun riavvio necessario. Con Accesso LAN attivo, chi si collega da remoto usa questi stessi server: girano comunque su questo Mac, con i tuoi permessi.</div>
+    <div id="mcpForm"></div>
+    <button id="btnMcpAdd" class="chip add" style="margin-top:12px">+ Aggiungi server MCP</button>
+    <textarea id="mcpText" spellcheck="false" style="display:none"></textarea>
+    <div class="row">
+      <button class="primary" id="btnMcpSave">Salva</button>
+      <button id="btnMcpReload">Ricarica</button>
+      <span id="mcpMsg"></span>
     </div>
   </div></div>
 
@@ -920,8 +986,9 @@ function currentPage() {
 }
 
 function go(page) {
-  // guardia: lasciando le Impostazioni con modifiche non salvate, chiedi conferma
-  if (currentPage() === "config" && page !== "config" && cfgIsDirty()) {
+  // guardia: lasciando Impostazioni o Server MCP con modifiche non salvate, chiedi conferma
+  if ((currentPage() === "config" && page !== "config" && cfgIsDirty()) ||
+      (currentPage() === "mcp" && page !== "mcp" && mcpIsDirty())) {
     confirmUnsaved(page);                // dialogo a 3 opzioni; gestisce lui la navigazione
     return;
   }
@@ -936,6 +1003,7 @@ function navTo(page) {
   if (page === "home") { renderRecents(); $("#homeInp").focus(); }
   if (page === "logs") loadLogs();
   if (page === "config") loadConfig();
+  if (page === "mcp") loadMcpServers();
   if (page === "skills") loadSkills();
   if (page === "models") loadDownloads();
   applyWorkVisibility();
@@ -1306,9 +1374,61 @@ function attachSlash(ta, getCwd) {
 }
 
 /* ============ scelta cartelle (picker nativo nella .app, prompt nel browser) ============ */
+/* ---- picker remoto: sfoglia il filesystem del server via /api/browse.
+   Usato quando il dialogo nativo (ds4Pick*) non esiste, cioe' dai client
+   remoti in LAN: le cartelle restano quelle del Mac che esegue Studio. ---- */
+let dirPickState = null;   // { kind: "dir"|"gguf", resolve, path }
+
+function dirPickClose(result) {
+  $("#dirPickOverlay").classList.remove("on");
+  const r = dirPickState?.resolve;
+  dirPickState = null;
+  if (r) r(result || "");
+}
+
+async function dirPickLoad(path) {
+  if (!dirPickState) return;
+  const j = await (await fetch(`/api/browse?path=${encodeURIComponent(path)}&kind=${dirPickState.kind}`)).json();
+  if (!j.ok) { $("#dpMsg").textContent = j.error || "errore"; return; }
+  dirPickState.path = j.path;
+  $("#dpPath").value = j.path;
+  $("#dpMsg").textContent = "";
+  const rows = [];
+  if (j.parent && j.parent !== j.path)
+    rows.push(`<div class="dpItem" data-d="${esc(j.parent)}">⬑ ..</div>`);
+  for (const d of j.dirs)
+    rows.push(`<div class="dpItem" data-d="${esc((j.path === "/" ? "/" : j.path + "/") + d)}">📁 ${esc(d)}</div>`);
+  for (const f of j.files)
+    rows.push(`<div class="dpItem" data-f="${esc((j.path === "/" ? "/" : j.path + "/") + f)}">${esc(f)}</div>`);
+  const box = $("#dpList");
+  box.innerHTML = rows.join("") || `<div class="dpItem dim">(vuota)</div>`;
+  box.querySelectorAll(".dpItem[data-d]").forEach(el => el.onclick = () => dirPickLoad(el.dataset.d));
+  box.querySelectorAll(".dpItem[data-f]").forEach(el => el.onclick = () => dirPickClose(el.dataset.f));
+  box.scrollTop = 0;
+}
+
+function remotePickPath(kind = "dir") {
+  return new Promise(resolve => {
+    dirPickState = { kind, resolve, path: "" };
+    $("#dpTitle").textContent = kind === "gguf" ? cfgText("ui.pickGguf", "Seleziona file GGUF") : cfgText("ui.pickDir", "Seleziona cartella");
+    $("#dpHint").textContent = cfgText("ui.browseHint", "Le cartelle sono quelle del Mac che esegue Studio, non del dispositivo da cui ti colleghi.");
+    $("#dpSelect").textContent = cfgText("ui.browseSelect", "Seleziona questa cartella");
+    $("#dpSelect").style.display = kind === "gguf" ? "none" : "";   // il GGUF si sceglie cliccando il file
+    // binding lazy: il modal sta dopo lo script nel DOM
+    $("#dpCancel").onclick = () => dirPickClose("");
+    $("#dpSelect").onclick = () => dirPickClose(dirPickState?.path || "");
+    $("#dpHome").onclick = () => dirPickLoad("~");
+    $("#dpVols").onclick = () => dirPickLoad("/Volumes");   // dischi e condivisioni SMB montate
+    $("#dpGo").onclick = () => dirPickLoad($("#dpPath").value.trim() || "~");
+    $("#dpPath").onkeydown = e => { if (e.key === "Enter") dirPickLoad($("#dpPath").value.trim() || "~"); };
+    $("#dirPickOverlay").classList.add("on");
+    dirPickLoad("~");
+  });
+}
+
 async function pickDir() {
   if (window.ds4PickDirectory) return await window.ds4PickDirectory();
-  return prompt("Percorso della cartella di progetto:") || "";
+  return await remotePickPath("dir");
 }
 
 function chipHtml(dirs, removable) {
@@ -2161,7 +2281,8 @@ function showPermCard(p, content, here) {
     try {
       j = await (await fetch("/api/perm/reply", { method: "POST",
         headers: { "Content-Type": "application/json", ...HDRS },
-        body: JSON.stringify({ id: p.id, behavior: b.dataset.a === "deny" ? "deny" : "allow",
+        body: JSON.stringify({ id: p.id, token: p._token || "",
+                               behavior: b.dataset.a === "deny" ? "deny" : "allow",
                                always: b.dataset.a === "always" }) })).json();
     } catch {}
     card.querySelector(".pr").innerHTML = `<span class="done">${
@@ -2217,14 +2338,19 @@ async function runTurn(s, text) {
     }
   };
   const here = () => cur() === s;     // la chat di questo turno è quella visibile?
-  // polling delle richieste di permesso in sospeso (permtool → /api/perm/ask)
+  // polling delle richieste di permesso in sospeso (permtool → /api/perm/ask).
+  // permToken arriva nell'header X-Perm-Token della risposta di /api/claude e
+  // compartimenta le card: ogni client vede solo quelle del proprio turno.
+  let permToken = null;
   const seenPerm = new Set();
   const permTimer = setInterval(async () => {
+    if (!permToken) return;           // il turno non è ancora partito (o è in bypass)
     try {
-      const j = await (await fetch("/api/perm/pending")).json();
+      const j = await (await fetch(`/api/perm/pending?token=${encodeURIComponent(permToken)}`)).json();
       for (const p of j.pending || []) {
         if (seenPerm.has(p.id)) continue;
         seenPerm.add(p.id);
+        p._token = permToken;         // la reply deve riesibire il token
         showPermCard(p, content, here);
       }
     } catch {}
@@ -2245,6 +2371,7 @@ async function runTurn(s, text) {
                              permission_mode: s.planMode ? "plan" : (s.permMode || "acceptEdits"),
                              tool_search: s.toolSearch, partial: liveOn() }) });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "HTTP " + r.status);
+    permToken = r.headers.get("X-Perm-Token") || null;   // abilita il polling dei permessi di questo turno
     const reader = r.body.getReader(); const dec = new TextDecoder(); let buf = "";
     for (;;) {
       const { done, value } = await reader.read();
@@ -2394,39 +2521,66 @@ function renderLanBox() {
   const active = !!st.lan_enabled;
   $("#lanToggle").checked = wanted;
   const url = active && st.lan_address ? `http://${st.lan_address}:${st.port}` : `http://127.0.0.1:${st.port}`;
-  $("#lanDetail").textContent = active ? `attivo: ${url}` : wanted ? `salvato, riapri Studio per attivare` : "solo localhost";
+  $("#lanDetail").textContent = active ? `attivo: ${url}` : wanted ? `salvato, riavvia Studio per attivare` : "solo localhost";
   $("#lanWarn").style.display = wanted ? "" : "none";
+  // Bind desiderato != bind attivo: serve riavviare il server di Studio.
+  $("#btnLanRelaunch").style.display = wanted !== active ? "" : "none";
+  // Stato ormai applicato: togli l'invito a riavviare rimasto in startMsg.
+  if (wanted === active && /Riavvia Studio/.test($("#startMsg").textContent))
+    $("#startMsg").textContent = "";
 }
+
+/* Riavvia il solo server di Studio (/api/relaunch fa os.execv: i modelli
+   restano attivi), attende che la nuova istanza risponda e ricarica la UI. */
+async function relaunchStudio() {
+  $("#startMsg").textContent = "riavvio di Studio in corso…";
+  try { await fetch("/api/relaunch", { method: "POST", headers: HDRS }); } catch {}
+  for (let i = 0; i < 40; i++) {
+    await new Promise(r => setTimeout(r, 500));
+    try { if ((await fetch("/api/status")).ok) break; } catch {}
+  }
+  location.reload();
+}
+$("#btnLanRelaunch").onclick = relaunchStudio;
 
 $("#lanToggle").onchange = async () => {
   const wanted = $("#lanToggle").checked;
   const ok = await writeConfigPatch({ studio_lan_enabled: wanted });
   $("#startMsg").textContent = ok
-    ? (wanted ? "LAN salvata: chiudi e riapri Studio per esporre la dashboard sulla rete locale." : "LAN disattivata: chiudi e riapri Studio per tornare a localhost.")
+    ? (wanted ? "LAN salvata: premi «↻ Riavvia Studio» per esporre la dashboard sulla rete locale." : "LAN disattivata: premi «↻ Riavvia Studio» per tornare a localhost.")
     : "errore nel salvataggio della preferenza LAN";
   await refreshStatus();
 };
 
-/* Un solo toggle Avvia/Ferma (autoescludente, bloccato mentre l'azione è in
-   corso) + Riavvia che fa stop e start in sequenza. Lo stato vero arriva da
-   /api/status: il label segue lastStatus, non un flag locale. */
+/* Un solo toggle Avvia/Ferma + Riavvia che fa stop e start in sequenza.
+   Durante un avvio/riavvio il toggle diventa "■ Annulla" (POST /api/cancel:
+   il server killa il process group e fa ccllrun stop); solo un arresto in
+   corso non è annullabile. Lo stato vero arriva da /api/status: il label
+   segue lastStatus, non un flag locale, e il messaggio mostra l'ultima riga
+   di output del launcher (progresso reale del caricamento). */
 let srvBusy = false;
 const stackUp = () => !!(lastStatus?.servers?.proxy?.up || lastStatus?.servers?.big?.up);
 const srvAction = () => lastStatus?.studio?.action || {};
+const lastLine = s => (s || "").trim().split("\n").pop() || "";
 function renderSrvButtons() {
   const t = $("#btnToggle");
   const action = srvAction();
   srvBusy = !!action.running;
-  t.disabled = $("#btnRestart").disabled = srvBusy;
+  $("#btnRestart").disabled = srvBusy;
   if (srvBusy) {
-    const label = action.kind === "stop" ? "arresto…" : action.kind === "restart" ? "riavvio…" : "avvio…";
-    t.innerHTML = `<span class="spinner"></span>${esc(label)}`;
-    $("#startMsg").textContent = label;
+    const stopping = action.kind === "stop";
+    t.disabled = stopping;                     // uno stop non si annulla
+    if (stopping) t.innerHTML = `<span class="spinner"></span>arresto…`;
+    else t.textContent = "■ Annulla";
+    t.classList.remove("primary");
+    $("#startMsg").textContent = lastLine(action.output) ||
+      (action.kind === "restart" ? "riavvio…" : "avvio…");
     return;
   }
+  t.disabled = false;
   t.textContent = stackUp() ? "■ Ferma server" : "▶ Avvia server";
   t.classList.toggle("primary", !stackUp());
-  if (action.output && action.ok === false) $("#startMsg").textContent = action.output;
+  if (action.output && action.ok === false) $("#startMsg").textContent = lastLine(action.output);
 }
 async function srvRun(busyLabel, apis) {
   if (srvBusy) return;
@@ -2443,7 +2597,18 @@ async function srvRun(busyLabel, apis) {
   await refreshStatus();
   renderSrvButtons();
 }
+async function srvCancel() {
+  $("#btnToggle").disabled = true;
+  $("#startMsg").textContent = "annullamento in corso…";
+  try {
+    const j = await (await fetch("/api/cancel", { method: "POST", headers: HDRS })).json();
+    $("#startMsg").textContent = (j.output || "").trim() || (j.ok ? "annullato" : "errore");
+  } catch (e) { $("#startMsg").textContent = "errore: " + e; }
+  await refreshStatus();
+  renderSrvButtons();
+}
 $("#btnToggle").onclick = () => {
+  if (srvBusy) return srvCancel();
   if (stackUp()) return srvRun("arresto…", ["stop"]);
   $("#startMsg").textContent = "avvio in corso (il big può richiedere 1–2 min)…";
   srvRun("avvio…", ["start"]);
@@ -2631,6 +2796,7 @@ function renderCfgForm(cfg) {
     const currentCfg = collectCfgForm();
     await loadCfgLanguage(e.target.value);
     renderCfgForm(currentCfg);
+    mcpApplyLang();   // anche la sezione MCP segue la lingua
   });
   // gli slider aggiornano il valore mostrato accanto
   for (const f of CFG_SCHEMA) {
@@ -2649,7 +2815,7 @@ function renderCfgForm(cfg) {
     let path = "";
     if (btn.dataset.pick === "dir" && window.ds4PickDirectory) path = await window.ds4PickDirectory();
     else if (window.ds4PickModel) path = await window.ds4PickModel(btn.dataset.pick);
-    else path = prompt(btn.dataset.pick === "gguf" ? "Percorso del file GGUF:" : "Percorso della cartella:") || "";
+    else path = await remotePickPath(btn.dataset.pick === "gguf" ? "gguf" : "dir");
     if (!path) return;
     const input = $("#" + btn.dataset.target);
     input.value = path;
@@ -2771,9 +2937,14 @@ async function saveConfig() {
     $("#cfgText").value = body;
   }
   const j = await (await fetch("/api/config", { method: "PUT", headers: HDRS, body })).json();
-  $("#cfgMsg").textContent = j.ok ? "salvato ✓ — riavvia i server per applicare (Stato → Ferma → Avvia)" : j.error;
+  $("#cfgMsg").textContent = j.ok ? cfgText("ui.savedHint", "salvato ✓ — riavvia i server per applicare (Stato → Ferma → Avvia)") : j.error;
   $("#cfgMsg").style.color = j.ok ? "var(--ok)" : "var(--err)";
-  if (j.ok) cfgSnapshot = cfgCurrentJson();   // aggiorna la baseline: niente più "dirty"
+  if (j.ok) {
+    cfgSnapshot = cfgCurrentJson();   // aggiorna la baseline: niente più "dirty"
+    // confirm() è mappato a NSAlert dal wrapper nativo (vedi DS4UIDelegate).
+    if (confirm(cfgText("ui.relaunchAsk", "Impostazioni salvate. Riavviare ora ccllrun Studio per applicarle? I modelli restano attivi.")))
+      relaunchStudio();
+  }
   return j.ok;
 }
 $("#btnCfgReload").onclick = loadConfig;
@@ -2785,8 +2956,12 @@ function confirmUnsaved(targetPage) {
   ov.classList.add("on");
   const close = () => { ov.classList.remove("on"); cleanup(); };
   const onCancel = () => close();                                  // resta nelle Impostazioni
-  const onDiscard = () => { cfgSnapshot = cfgCurrentJson(); close(); navTo(targetPage); };  // scarta
-  const onSave = async () => { const ok = await saveConfig(); if (ok) { close(); navTo(targetPage); } };
+  const onDiscard = () => { cfgSnapshot = cfgCurrentJson(); mcpSnapshot = mcpCurrentJson(); close(); navTo(targetPage); };  // scarta
+  const onSave = async () => {
+    const ok1 = cfgIsDirty() ? await saveConfig() : true;
+    const ok2 = mcpIsDirty() ? await saveMcpServers() : true;
+    if (ok1 && ok2) { close(); navTo(targetPage); }
+  };
   function cleanup() {
     $("#mCancel").onclick = $("#mDiscard").onclick = $("#mSave").onclick = null;
   }
@@ -2794,6 +2969,216 @@ function confirmUnsaved(targetPage) {
   $("#mDiscard").onclick = onDiscard;
   $("#mSave").onclick = onSave;
 }
+
+/* ============ MCP SERVER ============
+   Stato in memoria: array di {name, kind: "local"|"remote", command, args: [str], env: [[k,v]], url}.
+   Persistito come {"mcpServers": {nome: {command,args,env} | {url}}}. */
+let mcpServers = [];
+let mcpJsonMode = false;
+let mcpSnapshot = null;
+
+function mcpServersToObj(list) {
+  const obj = {};
+  for (const s of list) {
+    if (!s.name) continue;
+    if (s.kind === "remote") {
+      obj[s.name] = { url: s.url || "" };
+    } else {
+      const entry = { command: s.command || "" };
+      const args = (s.args || []).filter(a => a !== "");
+      if (args.length) entry.args = args;
+      const env = Object.fromEntries((s.env || []).filter(([k]) => k));
+      if (Object.keys(env).length) entry.env = env;
+      obj[s.name] = entry;
+    }
+  }
+  return obj;
+}
+
+function mcpObjToServers(obj) {
+  return Object.entries(obj || {}).map(([name, srv]) => ({
+    name,
+    kind: srv && srv.url ? "remote" : "local",
+    command: srv?.command || "",
+    args: Array.isArray(srv?.args) ? [...srv.args] : [],
+    env: srv?.env ? Object.entries(srv.env) : [],
+    url: srv?.url || "",
+  }));
+}
+
+function mcpCardHtml(s, i) {
+  const isRemote = s.kind === "remote";
+  const delTip = esc(cfgText("ui.mcpRemoveTip", "rimuovi"));
+  const argRows = s.args.map((a, j) => `
+    <div class="mcpItem" data-arg="${j}">
+      <input type="text" value="${esc(a)}" placeholder="${esc(cfgText("ui.mcpArgPh", "argomento"))}">
+      <button type="button" class="mcpIconBtn mcpArgDel" title="${delTip}">✕</button>
+    </div>`).join("");
+  const envRows = s.env.map(([k, v], j) => `
+    <div class="mcpItem" data-env="${j}">
+      <input type="text" value="${esc(k)}" placeholder="${esc(cfgText("ui.mcpEnvKeyPh", "chiave"))}" class="mcpEnvKey">
+      <input type="text" value="${esc(v)}" placeholder="${esc(cfgText("ui.mcpEnvValPh", "valore"))}" class="mcpEnvVal">
+      <button type="button" class="mcpIconBtn mcpEnvDel" title="${delTip}">✕</button>
+    </div>`).join("");
+  return `
+  <div class="card" data-mcp-card="${i}">
+    <div class="mcpHead">
+      <input type="text" class="mcpName" value="${esc(s.name)}" placeholder="${esc(cfgText("ui.mcpNamePh", "nome-server"))}">
+      <select class="mcpKind">
+        <option value="local" ${!isRemote ? "selected" : ""}>${esc(cfgText("ui.mcpTypeLocal", "Locale (comando)"))}</option>
+        <option value="remote" ${isRemote ? "selected" : ""}>${esc(cfgText("ui.mcpTypeRemote", "Remoto (URL)"))}</option>
+      </select>
+      <button type="button" class="mcpIconBtn mcpDel" title="${esc(cfgText("ui.mcpRemoveServer", "Rimuovi server"))}">✕</button>
+    </div>
+    <div class="mcpLocalFields" style="display:${isRemote ? "none" : ""}">
+      <div class="mcpRow"><span class="fl">${esc(cfgText("ui.mcpCommand", "Comando"))}</span>
+        <input type="text" class="mcpCommand" value="${esc(s.command)}" placeholder="${esc(cfgText("ui.mcpCommandPh", "/path/al/binario o /path/venv/bin/python"))}"></div>
+      <div class="mcpRow"><span class="fl">${esc(cfgText("ui.mcpArgs", "Argomenti"))}</span>
+        <div class="mcpList">${argRows}<button type="button" class="chip add mcpAddInline mcpArgAdd">${esc(cfgText("ui.mcpAddArg", "+ argomento"))}</button></div></div>
+      <div class="mcpRow"><span class="fl">${esc(cfgText("ui.mcpEnv", "Variabili env"))}</span>
+        <div class="mcpList">${envRows}<button type="button" class="chip add mcpAddInline mcpEnvAdd">${esc(cfgText("ui.mcpAddEnv", "+ variabile"))}</button></div></div>
+    </div>
+    <div class="mcpRemoteFields" style="display:${isRemote ? "" : "none"}">
+      <div class="mcpRow"><span class="fl">${esc(cfgText("ui.mcpUrl", "URL"))}</span>
+        <input type="text" class="mcpUrl" value="${esc(s.url)}" placeholder="https://..."></div>
+    </div>
+  </div>`;
+}
+
+function mcpReadCardsIntoState() {
+  $("#mcpForm").querySelectorAll("[data-mcp-card]").forEach(card => {
+    const i = Number(card.dataset.mcpCard);
+    const s = mcpServers[i];
+    if (!s) return;
+    s.name = card.querySelector(".mcpName").value.trim();
+    s.kind = card.querySelector(".mcpKind").value;
+    s.command = card.querySelector(".mcpCommand").value.trim();
+    s.args = [...card.querySelectorAll(".mcpItem[data-arg] input")].map(inp => inp.value);
+    s.env = [...card.querySelectorAll(".mcpItem[data-env]")].map(row =>
+      [row.querySelector(".mcpEnvKey").value.trim(), row.querySelector(".mcpEnvVal").value]);
+    s.url = card.querySelector(".mcpUrl").value.trim();
+  });
+}
+
+function renderMcpForm() {
+  $("#mcpForm").innerHTML = mcpServers.length
+    ? mcpServers.map((s, i) => mcpCardHtml(s, i)).join("")
+    : `<div class="mcpEmpty">${esc(cfgText("ui.mcpEmpty", "Nessun server MCP configurato: aggiungine uno con il pulsante qui sotto, o incolla il JSON con « { } JSON »."))}</div>`;
+  $("#mcpForm").querySelectorAll("[data-mcp-card]").forEach(card => {
+    const i = Number(card.dataset.mcpCard);
+    card.querySelector(".mcpKind").onchange = e => {
+      mcpReadCardsIntoState();
+      mcpServers[i].kind = e.target.value;
+      renderMcpForm();
+    };
+    card.querySelector(".mcpDel").onclick = () => {
+      mcpReadCardsIntoState();
+      mcpServers.splice(i, 1);
+      renderMcpForm();
+    };
+    card.querySelector(".mcpArgAdd").onclick = () => {
+      mcpReadCardsIntoState();
+      mcpServers[i].args.push("");
+      renderMcpForm();
+    };
+    card.querySelector(".mcpEnvAdd").onclick = () => {
+      mcpReadCardsIntoState();
+      mcpServers[i].env.push(["", ""]);
+      renderMcpForm();
+    };
+    card.querySelectorAll(".mcpArgDel").forEach((btn, j) => btn.onclick = () => {
+      mcpReadCardsIntoState();
+      mcpServers[i].args.splice(j, 1);
+      renderMcpForm();
+    });
+    card.querySelectorAll(".mcpEnvDel").forEach((btn, j) => btn.onclick = () => {
+      mcpReadCardsIntoState();
+      mcpServers[i].env.splice(j, 1);
+      renderMcpForm();
+    });
+  });
+}
+
+$("#btnMcpAdd").onclick = () => {
+  mcpReadCardsIntoState();
+  mcpServers.push({ name: "", kind: "local", command: "", args: [], env: [], url: "" });
+  renderMcpForm();
+};
+
+function mcpCurrentJson() {
+  if (mcpJsonMode) {
+    try { return JSON.stringify(JSON.parse($("#mcpText").value)); }
+    catch { return $("#mcpText").value; }
+  }
+  mcpReadCardsIntoState();
+  return JSON.stringify({ mcpServers: mcpServersToObj(mcpServers) });
+}
+
+function mcpIsDirty() {
+  if (mcpSnapshot === null) return false;
+  return mcpCurrentJson() !== mcpSnapshot;
+}
+
+function setMcpMode(json) {
+  if (json && !mcpJsonMode) {
+    mcpReadCardsIntoState();
+    $("#mcpText").value = JSON.stringify({ mcpServers: mcpServersToObj(mcpServers) }, null, 2) + "\n";
+  } else if (!json && mcpJsonMode) {
+    try {
+      const parsed = JSON.parse($("#mcpText").value);
+      mcpServers = mcpObjToServers(parsed.mcpServers);
+      renderMcpForm();
+    } catch { /* JSON invalido: resta in JSON */ return; }
+  }
+  mcpJsonMode = json;
+  $("#mcpForm").style.display = json ? "none" : "";
+  $("#btnMcpAdd").style.display = json ? "none" : "";
+  $("#mcpText").style.display = json ? "" : "none";
+  $("#btnMcpMode").textContent = json ? "⊞ Form" : "{ } JSON";
+}
+$("#btnMcpMode").onclick = () => setMcpMode(!mcpJsonMode);
+
+/* applica la lingua corrente ai testi statici e alle card (preserva l'editing) */
+function mcpApplyLang() {
+  $("#mcpTitle").textContent = cfgText("ui.mcpTitle", "Server MCP");
+  $("#mcpSub").textContent = cfgText("ui.mcpSub", $("#mcpSub").textContent);
+  $("#btnMcpAdd").textContent = cfgText("ui.mcpAddServer", "+ Aggiungi server MCP");
+  mcpReadCardsIntoState();
+  renderMcpForm();
+}
+
+async function loadMcpServers() {
+  if (!cfgI18n) await loadCfgLanguage();   // pagina raggiungibile prima delle Impostazioni
+  const j = await (await fetch("/api/mcp")).json();
+  $("#mcpText").value = j.text;
+  let obj = {};
+  try { obj = JSON.parse(j.text).mcpServers || {}; } catch {}
+  mcpServers = mcpObjToServers(obj);
+  mcpApplyLang();   // testi statici + render card (fallback inline: italiano)
+  mcpSnapshot = mcpCurrentJson();
+  $("#mcpMsg").textContent = j.missing ? cfgText("ui.mcpMissing", "mcp_servers.json non esiste ancora: salvando lo crei.") : "";
+  $("#mcpMsg").style.color = "var(--dim)";
+}
+
+async function saveMcpServers() {
+  let body;
+  if (mcpJsonMode) {
+    try { JSON.parse($("#mcpText").value); }
+    catch (e) { $("#mcpMsg").textContent = "JSON non valido: " + e.message; $("#mcpMsg").style.color = "var(--err)"; return false; }
+    body = $("#mcpText").value;
+  } else {
+    mcpReadCardsIntoState();
+    body = JSON.stringify({ mcpServers: mcpServersToObj(mcpServers) }, null, 2) + "\n";
+    $("#mcpText").value = body;
+  }
+  const j = await (await fetch("/api/mcp", { method: "PUT", headers: HDRS, body })).json();
+  $("#mcpMsg").textContent = j.ok ? cfgText("ui.mcpSaved", "salvato ✓ — attivo dalla prossima chat") : j.error;
+  $("#mcpMsg").style.color = j.ok ? "var(--ok)" : "var(--err)";
+  if (j.ok) mcpSnapshot = mcpCurrentJson();
+  return j.ok;
+}
+$("#btnMcpReload").onclick = loadMcpServers;
+$("#btnMcpSave").onclick = saveMcpServers;
 
 /* ============ LOG ============ */
 async function loadLogs() {
@@ -2835,6 +3220,26 @@ $("#helloTxt").textContent = h < 6 ? "Notte fonda, eh?" : h < 13 ? "Buongiorno" 
       <button id="mCancel">Annulla</button>
       <button id="mDiscard">Esci senza salvare</button>
       <button class="primary" id="mSave">Salva ed esci</button>
+    </div>
+  </div>
+</div>
+
+<!-- picker remoto: naviga il filesystem del Mac che esegue Studio -->
+<div id="dirPickOverlay">
+  <div class="modal dpModal">
+    <h3 id="dpTitle">Seleziona cartella</h3>
+    <p id="dpHint">Le cartelle sono quelle del Mac che esegue Studio, non del dispositivo da cui ti colleghi.</p>
+    <div class="dpBar">
+      <button id="dpHome" title="Home del server">⌂</button>
+      <button id="dpVols" title="Volumi montati (dischi, condivisioni SMB)">🖴</button>
+      <input type="text" id="dpPath" spellcheck="false" placeholder="~">
+      <button id="dpGo" title="Vai al percorso digitato">→</button>
+    </div>
+    <div id="dpList"></div>
+    <div class="dpMsgRow"><span id="dpMsg"></span></div>
+    <div class="mrow">
+      <button id="dpCancel">Annulla</button>
+      <button class="primary" id="dpSelect">Seleziona questa cartella</button>
     </div>
   </div>
 </div>

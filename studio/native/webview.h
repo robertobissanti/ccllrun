@@ -75,6 +75,7 @@ static void      webview_run(webview_t w);
 #ifdef __APPLE__
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 /* Hook eseguito appena prima che l'app termini (quit, ⌘Q o chiusura finestra):
  * app.cc lo imposta a stop_server, così il server Python viene fermato in modo
@@ -321,7 +322,11 @@ static NSString *ds4_js_string(NSString *s) {
     panel.prompt = @"Seleziona";
     panel.message = mlx ? @"Seleziona la cartella del modello MLX."
                         : @"Seleziona un modello GGUF.";
-    if (!mlx) panel.allowedFileTypes = @[@"gguf"];
+    if (!mlx) {
+        // allowedFileTypes e' deprecata da macOS 12: si usa UTType (estensione .gguf).
+        UTType *gguf = [UTType typeWithFilenameExtension:@"gguf"];
+        if (gguf) panel.allowedContentTypes = @[gguf];
+    }
     NSString *models = [NSHomeDirectory() stringByAppendingPathComponent:@".lmstudio/models"];
     BOOL isDir = NO;
     if ([[NSFileManager defaultManager] fileExistsAtPath:models isDirectory:&isDir] && isDir)

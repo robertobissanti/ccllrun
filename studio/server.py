@@ -19,6 +19,7 @@ Env:
 """
 
 import asyncio
+import contextlib
 import fcntl
 import glob
 import html
@@ -41,6 +42,7 @@ from aiohttp import web, ClientSession, ClientTimeout
 HERE = Path(__file__).resolve().parent
 CC_DIR = Path.home() / ".ccllrun"
 CONFIG_FILE = CC_DIR / "config.json"
+MCP_FILE = CC_DIR / "mcp_servers.json"
 
 # Finder-launched apps inherit only /usr/bin:/bin. Extend the process PATH before
 # resolving any binary; subprocesses inherit it.
@@ -107,6 +109,39 @@ def load_config():
     except Exception as exc:
         cfg["_config_error"] = str(exc)
     return cfg
+
+
+def load_mcp_servers():
+    """{"mcpServers": {...}} definiti dall'utente in Studio; file a parte
+    rispetto a config.json, nessun default da mergiare."""
+    try:
+        data = json.loads(MCP_FILE.read_text())
+        if isinstance(data, dict) and isinstance(data.get("mcpServers"), dict):
+            return data["mcpServers"]
+    except Exception:
+        pass
+    return {}
+
+
+def validate_mcp_servers(data):
+    """Errori bloccanti per il JSON {"mcpServers": {...}} salvato dalla UI."""
+    if not isinstance(data, dict) or not isinstance(data.get("mcpServers"), dict):
+        return ["atteso un oggetto con chiave \"mcpServers\""]
+    errors = []
+    for name, srv in data["mcpServers"].items():
+        if not isinstance(srv, dict):
+            errors.append(f"{name}: la definizione deve essere un oggetto")
+            continue
+        command, url = srv.get("command"), srv.get("url")
+        if not command and not url:
+            errors.append(f"{name}: serve \"command\" (locale) oppure \"url\" (remoto)")
+        args = srv.get("args")
+        if args is not None and (not isinstance(args, list) or not all(isinstance(a, str) for a in args)):
+            errors.append(f"{name}: \"args\" deve essere una lista di stringhe")
+        env = srv.get("env")
+        if env is not None and (not isinstance(env, dict) or not all(isinstance(v, str) for v in env.values())):
+            errors.append(f"{name}: \"env\" deve essere un oggetto di stringhe")
+    return errors
 
 
 def studio_bind_host():
@@ -271,31 +306,73 @@ SERVER_ACTION = {"kind": None, "running": False, "output": "", "ok": None}
 ACTION_LOCK_FILE = CC_DIR / "studio-action.lock"
 
 
-async def run_ccllrun(*args, timeout=None):
+async def kill_proc_group(proc, grace=5):
+    """Termina il processo e tutto il suo process group (SIGTERM, poi SIGKILL).
+
+    Grazie a start_new_session=True il bash e i llama-server lanciati con nohup
+    condividono lo stesso pgid, quindi killpg li raggiunge tutti.
+    """
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except OSError:
+        proc.kill()
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=grace)
+    except asyncio.TimeoutError:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            proc.kill()
+        await proc.wait()
+
+
+async def run_ccllrun(*args, timeout=None, idle_timeout=None, on_line=None):
+    """Esegue `ccllrun <args>` e ritorna (returncode, stdout).
+
+    - timeout: tetto sulla durata totale (per azioni brevi tipo `stop`).
+    - idle_timeout: tetto sull'INATTIVITA' — il comando puo' durare quanto vuole
+      finche' produce output (heartbeat di wait_health nel launcher); N secondi
+      di silenzio = processo bloccato. Adatto a `servers`, dove il caricamento
+      di un modello grande non ha una durata prevedibile.
+    - on_line: callback chiamata a ogni riga di stdout (progresso live in UI).
+    Su timeout ritorna code 124. Se il task viene cancellato (endpoint
+    /api/cancel), il process group viene comunque terminato prima di rilanciare.
+    """
     proc = await asyncio.create_subprocess_exec(
         "bash", CCLLRUN_BIN, *args, env=aug_env(),
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
         start_new_session=True)
-    if timeout is None:
-        out, _ = await proc.communicate()
-    else:
+    lines = []
+    try:
+        if idle_timeout is not None:
+            # Lettura in streaming: il timeout riparte a ogni riga.
+            while True:
+                try:
+                    raw = await asyncio.wait_for(proc.stdout.readline(), timeout=idle_timeout)
+                except asyncio.TimeoutError:
+                    await kill_proc_group(proc)
+                    lines.append(f"[ccllrun Studio] nessuna attivita' per {idle_timeout}s, comando interrotto".encode())
+                    return 124, b"\n".join(lines)
+                if not raw:
+                    break
+                lines.append(raw.rstrip(b"\n"))
+                if on_line:
+                    on_line(raw.decode(errors="replace").rstrip("\n"))
+            await proc.wait()
+            return proc.returncode, b"\n".join(lines)
+        if timeout is None:
+            out, _ = await proc.communicate()
+            return proc.returncode, out
         try:
             out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
         except asyncio.TimeoutError:
-            try:
-                os.killpg(proc.pid, signal.SIGTERM)
-            except OSError:
-                proc.kill()
-            try:
-                out, _ = await asyncio.wait_for(proc.communicate(), timeout=5)
-            except asyncio.TimeoutError:
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except OSError:
-                    proc.kill()
-                out, _ = await proc.communicate()
-            return 124, out + b"\n[ccllrun Studio] timeout comando"
-    return proc.returncode, out
+            await kill_proc_group(proc)
+            return 124, b"\n[ccllrun Studio] timeout comando"
+        return proc.returncode, out
+    except asyncio.CancelledError:
+        # Annullamento esplicito: senza questo kill il bash resterebbe orfano.
+        await kill_proc_group(proc, grace=3)
+        raise
 
 
 def action_snapshot():
@@ -320,14 +397,27 @@ async def run_server_action(kind, steps):
             output.append("[ccllrun Studio] un'altra azione sui server e' gia' in corso")
             return
         async with START_LOCK:
-            for args, timeout in steps:
-                code, out = await run_ccllrun(*args, timeout=timeout)
-                text = out.decode(errors="replace").strip()
-                if text:
-                    output.append(text)
+            for args, opts in steps:
+                # Le righe di stdout arrivano in streaming: la UI (polling di
+                # /api/status) mostra il progresso reale del caricamento.
+                def on_line(line, _out=output):
+                    if line.strip():
+                        _out.append(line)
+                        SERVER_ACTION.update({"output": "\n".join(_out)})
+                code, out = await run_ccllrun(*args, on_line=on_line, **opts)
+                if not opts.get("idle_timeout"):
+                    text = out.decode(errors="replace").strip()
+                    if text:
+                        output.append(text)
                 SERVER_ACTION.update({"output": "\n".join(output)})
                 if code != 0:
                     ok = False
+                    if code == 124 and args[0] == "servers":
+                        # Avvio interrotto per inattivita': ferma tutto per non
+                        # lasciare llama-server orfani e porte occupate.
+                        await run_ccllrun("stop", timeout=20)
+                        output.append("[ccllrun Studio] pulizia dopo il timeout: server fermati")
+                        SERVER_ACTION.update({"output": "\n".join(output)})
                     break
         if ok:
             if kind in ("start", "restart"):
@@ -352,10 +442,19 @@ async def run_server_action(kind, steps):
                               "output": "\n".join(output), "ok": ok})
 
 
+# Step standard: l'avvio usa idle_timeout (nessun tetto sulla durata totale,
+# vedi run_ccllrun), lo stop un timeout secco perche' e' un'azione breve.
+STEP_SERVERS = (("servers",), {"idle_timeout": 90})
+STEP_STOP = (("stop",), {"timeout": 20})
+
+CURRENT_ACTION_TASK = None  # task asyncio dell'azione in corso, per /api/cancel
+
+
 def start_server_action(kind, steps):
+    global CURRENT_ACTION_TASK
     if SERVER_ACTION.get("running"):
         return False
-    asyncio.create_task(run_server_action(kind, steps))
+    CURRENT_ACTION_TASK = asyncio.create_task(run_server_action(kind, steps))
     return True
 
 
@@ -363,7 +462,7 @@ async def api_start(request):
     require_csrf(request)
     if not Path(CCLLRUN_BIN).is_file():
         return web.json_response({"ok": False, "error": f"script non trovato: {CCLLRUN_BIN}"}, status=500)
-    started = start_server_action("start", [(("servers",), 180)])
+    started = start_server_action("start", [STEP_SERVERS])
     return web.json_response({"ok": True, "accepted": started,
                               "output": "avvio gia' in corso" if not started else "avvio avviato"})
 
@@ -372,7 +471,7 @@ async def api_stop(request):
     require_csrf(request)
     if not Path(CCLLRUN_BIN).is_file():
         return web.json_response({"ok": False, "error": f"script non trovato: {CCLLRUN_BIN}"}, status=500)
-    started = start_server_action("stop", [(("stop",), 20)])
+    started = start_server_action("stop", [STEP_STOP])
     return web.json_response({"ok": True, "accepted": started,
                               "output": "azione gia' in corso" if not started else "arresto avviato"})
 
@@ -381,9 +480,42 @@ async def api_restart(request):
     require_csrf(request)
     if not Path(CCLLRUN_BIN).is_file():
         return web.json_response({"ok": False, "error": f"script non trovato: {CCLLRUN_BIN}"}, status=500)
-    started = start_server_action("restart", [(("stop",), 20), (("servers",), 180)])
+    started = start_server_action("restart", [STEP_STOP, STEP_SERVERS])
     return web.json_response({"ok": True, "accepted": started,
                               "output": "azione gia' in corso" if not started else "riavvio avviato"})
+
+
+async def api_cancel(request):
+    """Annulla l'avvio/riavvio in corso: cancella il task (run_ccllrun uccide
+    il process group del bash) e poi esegue `ccllrun stop` per pulire pid file
+    e porte. Uno stop in corso non si annulla."""
+    require_csrf(request)
+    task = CURRENT_ACTION_TASK
+    if not SERVER_ACTION.get("running") or task is None or task.done():
+        return web.json_response({"ok": True, "output": "nessuna azione da annullare"})
+    if SERVER_ACTION.get("kind") == "stop":
+        return web.json_response({"ok": False, "output": "un arresto non si puo' annullare"}, status=409)
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+    code, out = await run_ccllrun("stop", timeout=20)
+    msg = SERVER_ACTION.get("output", "") + "\n[ccllrun Studio] avvio annullato, server fermati"
+    SERVER_ACTION.update({"running": False, "ok": False, "output": msg.strip()})
+    return web.json_response({"ok": code == 0, "output": "avvio annullato, server fermati"})
+
+
+async def api_relaunch(request):
+    """Riavvia il solo processo server con os.execv: il PID non cambia (il
+    wrapper nativo non se ne accorge), i socket si chiudono all'exec (CLOEXEC)
+    e la nuova istanza rilegge la config — e' cosi' che il toggle LAN cambia
+    bind senza chiudere l'app. Lo stack llama resta attivo: l'autostart lo
+    trova gia' coerente e non ricarica i modelli."""
+    require_csrf(request)
+    loop = asyncio.get_event_loop()
+    # Piccolo ritardo per consegnare la risposta HTTP prima dell'exec.
+    loop.call_later(0.4, os.execv, sys.executable,
+                    [sys.executable, os.path.abspath(__file__)])
+    return web.json_response({"ok": True, "output": "riavvio di Studio in corso..."})
 
 
 async def api_launch(request):
@@ -442,7 +574,11 @@ async def api_perm_ask(request):
     data = await request.json()
     PERM_SEQ += 1
     pid = str(PERM_SEQ)
+    # il token lega la richiesta al turno di chat che l'ha generata: solo il
+    # client che ha lanciato quel turno la vede e puo' rispondere (senza,
+    # ogni client in LAN vedrebbe e potrebbe approvare le card di tutti)
     entry = {"event": asyncio.Event(), "reply": None,
+             "token": data.get("token") or "",
              "info": {"id": pid, "tool_name": data.get("tool_name") or "",
                       "input": data.get("input") or {}, "cwd": data.get("cwd") or ""}}
     PERM_PENDING[pid] = entry
@@ -459,8 +595,12 @@ async def api_perm_ask(request):
 
 
 async def api_perm_pending(request):
+    # solo le richieste del turno del chiamante; le voci senza token (permtool
+    # datato) restano visibili a tutti per non bloccare le approvazioni
+    token = request.query.get("token", "")
     return web.json_response(
-        {"pending": [e["info"] for e in PERM_PENDING.values() if e["reply"] is None]})
+        {"pending": [e["info"] for e in PERM_PENDING.values()
+                     if e["reply"] is None and (not e["token"] or e["token"] == token)]})
 
 
 def add_allow_rule(cwd, rule):
@@ -484,6 +624,10 @@ async def api_perm_reply(request):
     entry = PERM_PENDING.get(str(data.get("id")))
     if not entry or entry["reply"] is not None:
         return web.json_response({"ok": False, "error": "richiesta scaduta"}, status=404)
+    # gli id sono sequenziali (indovinabili): senza verifica del token un altro
+    # client in LAN potrebbe approvare richieste non sue
+    if entry["token"] and data.get("token") != entry["token"]:
+        return web.json_response({"ok": False, "error": "token non valido"}, status=403)
     saved = ""
     if data.get("behavior") == "allow":
         entry["reply"] = {"behavior": "allow"}
@@ -565,14 +709,22 @@ async def api_claude(request):
     # (switch "Token live"): aumenta il traffico, quindi solo se richiesto.
     if data.get("partial"):
         cmd += ["--include-partial-messages"]
+    # server MCP dell'utente (configurati in Studio) vanno sempre passati,
+    # indipendentemente dalla modalita' di permesso.
+    mcp_servers = dict(load_mcp_servers())
     # approvazione interattiva: ogni permesso non coperto dalla modalita' passa
-    # dalla card in chat (permtool MCP -> /api/perm/*); inutile in bypass
+    # dalla card in chat (permtool MCP -> /api/perm/*); inutile in bypass.
+    # Il token per-turno compartimenta le card tra i client (vedi api_perm_ask):
+    # torna al chiamante nell'header X-Perm-Token della risposta streaming.
+    perm_token = ""
     if perm_mode != "bypassPermissions" and (HERE / "permtool.py").is_file():
-        mcp_cfg = json.dumps({"mcpServers": {"studioperm": {
+        perm_token = os.urandom(16).hex()
+        mcp_servers["studioperm"] = {
             "command": sys.executable, "args": [str(HERE / "permtool.py")],
-            "env": {"STUDIO_PORT": str(STUDIO_PORT)}}}})
-        cmd += ["--permission-prompt-tool", "mcp__studioperm__approve",
-                "--mcp-config", mcp_cfg]
+            "env": {"STUDIO_PORT": str(STUDIO_PORT), "STUDIO_PERM_TOKEN": perm_token}}
+        cmd += ["--permission-prompt-tool", "mcp__studioperm__approve"]
+    if mcp_servers:
+        cmd += ["--mcp-config", json.dumps({"mcpServers": mcp_servers})]
     if data.get("session_id"):
         cmd += ["--resume", data["session_id"]]
     for d in add_dirs:
@@ -596,6 +748,8 @@ async def api_claude(request):
 
         resp = web.StreamResponse()
         resp.headers["Content-Type"] = "application/x-ndjson"
+        if perm_token:
+            resp.headers["X-Perm-Token"] = perm_token
         await resp.prepare(request)
         try:
             while True:
@@ -1351,6 +1505,56 @@ async def api_config_put(request):
     return web.json_response({"ok": True})
 
 
+async def api_mcp_get(request):
+    try:
+        return web.json_response({"ok": True, "text": MCP_FILE.read_text()})
+    except FileNotFoundError:
+        return web.json_response({"ok": True, "text": "{\n  \"mcpServers\": {}\n}\n", "missing": True})
+
+
+async def api_mcp_put(request):
+    require_csrf(request)
+    text = await request.text()
+    try:
+        data = json.loads(text)
+    except Exception as exc:
+        return web.json_response({"ok": False, "error": f"JSON non valido: {exc}"}, status=400)
+    errors = validate_mcp_servers(data)
+    if errors:
+        return web.json_response({"ok": False, "error": "; ".join(errors)}, status=400)
+    CC_DIR.mkdir(exist_ok=True)
+    MCP_FILE.write_text(text)
+    return web.json_response({"ok": True})
+
+
+async def api_browse(request):
+    """Elenca le sottocartelle (e opzionalmente i .gguf) di un percorso del server.
+    Serve al picker dei client remoti, dove il dialogo nativo non esiste:
+    la cartella di progetto vive comunque sul Mac che esegue Studio."""
+    raw = request.query.get("path", "") or "~"
+    kind = request.query.get("kind", "dir")
+    p = Path(os.path.expanduser(raw))
+    if not p.is_dir():
+        return web.json_response({"ok": False, "error": "cartella non trovata"}, status=404)
+    p = p.resolve()
+    dirs, files = [], []
+    try:
+        for e in sorted(p.iterdir(), key=lambda x: x.name.lower()):
+            if e.name.startswith("."):
+                continue          # niente nascoste in lista; il campo percorso accetta qualsiasi path
+            try:
+                if e.is_dir():
+                    dirs.append(e.name)
+                elif kind == "gguf" and e.suffix.lower() == ".gguf":
+                    files.append(e.name)
+            except OSError:
+                continue
+    except PermissionError:
+        return web.json_response({"ok": False, "error": "permesso negato"}, status=403)
+    return web.json_response({"ok": True, "path": str(p), "parent": str(p.parent),
+                              "home": str(Path.home()), "dirs": dirs, "files": files})
+
+
 async def api_file(request):
     """Restituisce il contenuto testuale di un file (per l'Anteprima del pannello).
     Solo lettura; tetto di dimensione per non saturare la WKWebView."""
@@ -1433,7 +1637,7 @@ async def autostart_stack(app):
     cfg = load_config()
     if not cfg.get("studio_autostart", True) or not Path(CCLLRUN_BIN).is_file():
         return
-    start_server_action("start", [(("servers",), 180)])
+    start_server_action("start", [STEP_SERVERS])
 
 
 async def stop_stack_on_exit(app):
@@ -1485,6 +1689,8 @@ def main():
     app.router.add_post("/api/start", api_start)
     app.router.add_post("/api/stop", api_stop)
     app.router.add_post("/api/restart", api_restart)
+    app.router.add_post("/api/cancel", api_cancel)
+    app.router.add_post("/api/relaunch", api_relaunch)
     app.router.add_post("/api/launch", api_launch)
     app.router.add_post("/api/claude", api_claude)
     app.router.add_post("/api/perm/ask", api_perm_ask)
@@ -1502,8 +1708,11 @@ def main():
     app.router.add_post("/api/models/apply", api_models_apply)
     app.router.add_get("/api/config", api_config_get)
     app.router.add_put("/api/config", api_config_put)
+    app.router.add_get("/api/mcp", api_mcp_get)
+    app.router.add_put("/api/mcp", api_mcp_put)
     app.router.add_get("/api/logs", api_logs)
     app.router.add_get("/api/file", api_file)
+    app.router.add_get("/api/browse", api_browse)
     app.router.add_get("/api/term", api_term)
     app.router.add_route("*", "/v1/{tail:.*}", v1_proxy)
     print(f"[studio] http://{STUDIO_HOST}:{STUDIO_PORT}", flush=True)

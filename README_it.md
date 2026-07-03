@@ -123,9 +123,14 @@ ccllrun può avviare un server embedding dedicato oltre ai server LLM grande/pic
 |---|---|---|---|
 | **Embedding** | Qwen3-Embedding-8B, Q4_K_M | `embed_gguf` | [Qwen/Qwen3-Embedding-8B-GGUF](https://huggingface.co/Qwen/Qwen3-Embedding-8B-GGUF) |
 
-Quando `embed_gguf` è valorizzato, ccllrun avvia un terzo `llama-server` su `embed_port` in modalità embedding, e il proxy lo espone come `/v1/embeddings` usando l'alias `model_embed` (`embed` di default). Questo è il percorso usato per esperimenti RAG su materiale tecnico: normative, datasheet, documenti di progetto e codice.
+Come funziona la pipeline, passo per passo:
 
-I modelli embedding sono protetti intenzionalmente: se un GGUF embedding viene configurato per errore come LLM grande o piccolo, ccllrun rifiuta di avviarlo lì. Un embedding non genera normali completamenti chat e può sembrare bloccato in loop.
+1. **Configurazione**: imposta `embed_gguf` in `~/.ccllrun/config.json` (solo backend llama.cpp; `mlx_lm.server` non ha una modalità embedding).
+2. **Avvio**: accanto ai server LLM grande e piccolo, ccllrun lancia un terzo `llama-server` con `--embedding --pooling mean` su `embed_port` (default 8003). `--embedding` fa passare il server dalla generazione di testo all'output di vettori; `--pooling mean` media i vettori per-token in un unico vettore per ogni testo.
+3. **Instradamento**: il proxy inoltra `POST /v1/embeddings` a quel server come passthrough OpenAI-native (nessuna traduzione Anthropic coinvolta) e risponde `503` se nessun server embedding è configurato. Il traffico chat e gli embedding non si mescolano mai.
+4. **Consumo**: qualsiasi client OpenAI-compatibile può ora trasformare testo in vettori — `base_url=http://127.0.0.1:8765/v1`, `model="embed"` (l'alias `model_embed`). Un ciclo RAG tipico: spezza i documenti in chunk → chiama `/v1/embeddings` su ogni chunk e salva i vettori → al momento della domanda calcola l'embedding della query, trova i chunk più vicini per similarità coseno → incolla quei chunk nel prompt dell'LLM come contesto. Questo è il percorso usato per la ricerca semantica su materiale tecnico: normative, datasheet, documenti di progetto e codice.
+
+I modelli embedding sono protetti intenzionalmente: se un GGUF embedding viene configurato per errore come LLM grande o piccolo, ccllrun rifiuta di avviarlo lì (e il setup doctor di Studio lo segnala in rosso). Un modello embedding non ha stop token: in uno slot chat sembrerebbe generare all'infinito senza mai produrre una risposta.
 
 ## Riferimento CLI
 
@@ -190,6 +195,15 @@ make serve      # solo server su :8770 (sviluppo / LAN con STUDIO_HOST=0.0.0.0)
 
 All'avvio Studio fa partire da solo lo stack (big + small + proxy), come la CLI; disattivabile con `"studio_autostart": false`.
 
+### Accesso LAN
+
+La pagina Stato ha un toggle **Accesso LAN** (chiave config `studio_lan_enabled`). Normalmente tutto ccllrun si lega a `127.0.0.1`, cioè è raggiungibile solo dal Mac su cui gira. Quando cambi il toggle compare il bottone **↻ Riavvia Studio**: riavvia il solo server di Studio (i modelli restano attivi) per rilegarlo a `0.0.0.0`, il che apre due cose alla rete locale:
+
+- **La dashboard**: qualsiasi dispositivo in rete (un altro Mac, un iPad, un telefono) può aprire `http://<ip-del-mac>:8770` e usare l'intera UI di Studio — chat, stato, config, log.
+- **L'API di inferenza**: Studio fa da reverse-proxy `/v1` verso il proxy Anthropic locale (`proxy.py`, che resta legato a `127.0.0.1:8765`). Un'altra macchina può quindi eseguire Claude Code sui tuoi modelli con `ANTHROPIC_BASE_URL=http://<ip-del-mac>:8770`, condividendo di fatto una sola GPU tra casa o ufficio. I llama-server non vengono mai esposti direttamente.
+
+**Attenzione: non c'è autenticazione.** Chiunque sulla rete può chattare con i tuoi modelli, leggere i log e modificare la configurazione. Abilita l'accesso LAN solo su reti fidate; altrove lascialo spento (il default, "solo localhost").
+
 La pagina Stato è volutamente operativa: se lo stack è vivo solo in parte, o se processi appesi occupano ancora le porte attese, Studio chiede a ccllrun di pulire e riavviare l'intero stack invece di fidarsi di uno stato incoerente. Nell'inferenza locale basta un server rimasto appeso per far sembrare viva la UI mentre Claude Code non può lavorare davvero.
 
 ### Compilazione e Gatekeeper (firma del codice)
@@ -208,15 +222,26 @@ L'app **non viene distribuita già compilata**: la costruisci tu con `make`. È 
 
 > Ricompilare dopo ogni `git pull` è comunque buona pratica: `make` aggiorna anche le copie di `server.py`, `ccllrun` e della web UI incorporate nell'app.
 
-- **Chat** = Claude Code headless nella cartella di progetto che scegli (la prima è il cwd, le altre vanno in `--add-dir`). La conversazione prosegue con `--resume`.
-- **Permessi**: selettore per chat (*modifiche file* / *tutto consentito* / *solo piano*). In modalità normale, quando Claude vuole eseguire un comando non coperto compare una **card di approvazione** con il comando esatto: *Consenti* (una volta), *Consenti sempre* (salva la regola, es. `Bash(gcc:*)`, in `.claude/settings.local.json` del progetto), *Nega*.
+- **Chat** = Claude Code headless nella cartella di progetto che scegli (la prima è il cwd, le altre vanno in `--add-dir`). La conversazione prosegue con `--resume`. Da un browser remoto/LAN il picker naviga il filesystem del **Mac server**, non il disco del dispositivo client: usa una cartella sincronizzata (per esempio kDrive) oppure monta le cartelle del client sul server via SMB, così compaiono sotto `/Volumes`.
+- **Permessi**: selettore per chat (*modifiche file* / *tutto consentito* / *solo piano*). In modalità normale, quando Claude vuole eseguire un comando non coperto compare una **card di approvazione** con il comando esatto: *Consenti* (una volta), *Consenti sempre* (salva la regola, es. `Bash(gcc:*)`, in `.claude/settings.local.json` del progetto), *Nega*. Nelle sessioni LAN, le card di approvazione sono legate al turno di chat che le ha create, quindi un altro browser non vede e non approva quella richiesta in sospeso.
 - **Markdown** nelle risposte (interruttore in Config → Studio); la copia restituisce sempre il markdown originale.
 - **Formule LaTeX** nelle risposte tramite MathJax vendorizzato (`$...$`, `$$...$$`, `\(...\)`, `\[...\]`), renderizzate offline come SVG.
 - **Comandi slash** con autocompletamento: `/context`, `/memory`, `/compact`, `/cost`, `/init`, più i comandi custom del progetto.
 - **Stato**: toggle Avvia/Ferma + Riavvia, card di salute dei server, setup doctor con i rimedi.
+- **Server MCP**: editor grafico o JSON raw di `~/.ccllrun/mcp_servers.json`. MCP locali a comando e MCP remoti via URL vengono iniettati nella prossima chat Studio senza riavviare lo stack. Con Accesso LAN attivo, tutti gli utenti remoti condividono la stessa configurazione MCP server-side e gli stessi permessi.
 - **Config**: editor grafico (o JSON raw) di `~/.ccllrun/config.json`, con sezioni Base/Avanzate, label e tooltip localizzati (`it`, `en`, `es`, `fr`, `de`, `pt`) e unità esplicite per token/slot. La UI usa "LLM grande" e "LLM piccolo", anche se le chiavi interne restano `big` e `small`. Dopo le modifiche ai parametri dei server: Riavvia.
 - **Log** live di big/small/proxy.
 - **Info** con versione 0.1, email dell'autore, copyright e licenza MIT.
+
+### Cartelle remote e limiti delle sessioni LAN
+
+Studio non può far lavorare Claude Code direttamente su cartelle che esistono solo sul disco del client browser. Il processo `claude` gira sul Mac che ospita Studio e ha bisogno di path reali su quel filesystem. Per lavorare da più dispositivi le opzioni pratiche sono:
+
+- tenere i progetti in una cartella sincronizzata presente su entrambe le macchine, per esempio kDrive, e selezionare in Studio il path lato server;
+- condividere al volo una cartella del client via SMB, montarla sul Mac server e selezionarla da `/Volumes`;
+- creare workspace server-side per utente quando Studio avrà autenticazione e autorizzazione reali.
+
+La modalità LAN attuale resta un'infrastruttura per utente singolo/rete fidata. Ha guardrail importanti — localhost di default, toggle LAN esplicito, reverse proxy `/v1` solo da Studio, card permesso compartimentate per token — ma **non** è ancora un sistema multiutente sicuro. Una futura versione multiutente deve introdurre login/sessioni, radici workspace per utente ed enforcement server-side negli endpoint di browsing, chat, file e MCP.
 
 ## Configurazione
 
@@ -317,6 +342,7 @@ Dopo ogni modifica ai parametri dei server: `ccllrun stop` e riavvio (o Studio �
 ~/.ccllrun/                 ← creata automaticamente al primo avvio
 ├── proxy.py                # installato/aggiornato dal repo
 ├── config.json             # configurazione (opzionale)
+├── mcp_servers.json        # server MCP gestiti da Studio (opzionale)
 ├── venv/                   # creato al primo avvio
 ├── llama-big.log/.pid
 ├── llama-small.log/.pid

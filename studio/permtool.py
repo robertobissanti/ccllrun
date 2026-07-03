@@ -22,6 +22,8 @@ def ask(args):
         "tool_name": args.get("tool_name") or "",
         "input": args.get("input") or {},
         "cwd": os.getcwd(),          # claude gira nella cartella della chat
+        # lega la richiesta al turno che l'ha generata: solo quel client la vede
+        "token": os.environ.get("STUDIO_PERM_TOKEN", ""),
     }).encode()
     req = urllib.request.Request(
         f"http://127.0.0.1:{PORT}/api/perm/ask", data=payload,

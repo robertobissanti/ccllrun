@@ -250,18 +250,23 @@ model_health() {  # model_health <port>
     health "$1"
   fi
 }
+# Le due wait_* stampano un heartbeat ogni 30s: tiene vivo il timeout di
+# inattivita' di Studio (che interrompe solo se il processo tace) e mostra
+# il progresso del caricamento nella UI.
 wait_health() {  # wait_health <port> [attempts]
-  local port="$1" attempts="${2:-600}"
-  for _ in $(seq 1 "$attempts"); do
+  local port="$1" attempts="${2:-600}" n
+  for n in $(seq 1 "$attempts"); do
     [[ "$(health "$port")" == "200" ]] && return 0
+    (( n % 30 == 0 )) && echo "[ccllrun] attendo il modello su :$port... (${n}s)"
     sleep 1
   done
   return 1
 }
 wait_openai_health() {  # wait_openai_health <port> [attempts]
-  local port="$1" attempts="${2:-600}"
-  for _ in $(seq 1 "$attempts"); do
+  local port="$1" attempts="${2:-600}" n
+  for n in $(seq 1 "$attempts"); do
     [[ "$(openai_health "$port")" == "200" ]] && return 0
+    (( n % 30 == 0 )) && echo "[ccllrun] attendo il modello su :$port... (${n}s)"
     sleep 1
   done
   return 1
@@ -514,10 +519,13 @@ else
       *MTP*) MTP_FLAGS=(--spec-type draft-mtp --spec-draft-n-max 2) ;;
     esac
     echo "[ccllrun] avvio $MODEL_BIG su :$BIG_PORT (ctx=$CTX_BIG kv=$KV_TYPE mmproj=${MMPROJ:-no})..."
+    # Gli array opzionali vanno espansi con ${arr[@]+"${arr[@]}"}: con set -u il
+    # bash 3.2 di macOS (/bin/bash, usato da Studio) tratta l'array vuoto come
+    # variabile non definita e abortisce lo script.
     # shellcheck disable=SC2086
     nohup "$LLAMA_BIN" --model "$BIG_GGUF" --alias "$MODEL_BIG" \
       --temp 0.6 --top-p 0.95 --top-k 20 --min-p 0 \
-      "${MTP_FLAGS[@]}" ${MMPROJ_FLAGS[@]+"${MMPROJ_FLAGS[@]}"} \
+      ${MTP_FLAGS[@]+"${MTP_FLAGS[@]}"} ${MMPROJ_FLAGS[@]+"${MMPROJ_FLAGS[@]}"} \
       --ctx-size "$CTX_BIG" -b "$BATCH" -ub "${UBATCH:-$BATCH}" -fa on -ngl "$NGL" \
       --cache-type-k "$KV_TYPE" --cache-type-v "$KV_TYPE" \
       --cache-reuse "$CACHE_REUSE" --port "$BIG_PORT" --parallel "$PARALLEL" \
@@ -701,7 +709,7 @@ ANTHROPIC_SMALL_FAST_MODEL="$MODEL_SMALL" \
 CLAUDE_CODE_AUTO_COMPACT_WINDOW="${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-$CC_AUTO_COMPACT_WINDOW}" \
 CLAUDE_CODE_MAX_OUTPUT_TOKENS="${CLAUDE_CODE_MAX_OUTPUT_TOKENS:-$CC_MAX_OUTPUT_TOKENS}" \
 ENABLE_TOOL_SEARCH="$TOOL_SEARCH_ENV" \
-claude "${KB_FLAGS[@]}" "${CLAUDE_ARGS[@]}"
+claude ${KB_FLAGS[@]+"${KB_FLAGS[@]}"} ${CLAUDE_ARGS[@]+"${CLAUDE_ARGS[@]}"}
 code=$?
 [[ -n "$PROXY_PID" ]] && kill "$PROXY_PID" 2>/dev/null
 trap - INT TERM

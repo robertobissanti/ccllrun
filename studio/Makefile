@@ -20,7 +20,7 @@ $(BIN): native/app.cc native/webview.h native/Info.plist native/AppIcon.icns ser
 	@mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources/web"
 	clang++ -x objective-c++ -std=c++17 -O2 \
 	    native/app.cc -o "$(BIN)" \
-	    -framework WebKit -framework Cocoa
+	    -framework WebKit -framework Cocoa -framework UniformTypeIdentifiers
 	cp native/Info.plist "$(APP)/Contents/Info.plist"
 	cp native/AppIcon.icns "$(APP)/Contents/Resources/AppIcon.icns"
 	cp server.py "$(APP)/Contents/Resources/server.py"
