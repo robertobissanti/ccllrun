@@ -286,7 +286,14 @@ async def run_ccllrun(*args, timeout=None):
                 os.killpg(proc.pid, signal.SIGTERM)
             except OSError:
                 proc.kill()
-            out, _ = await proc.communicate()
+            try:
+                out, _ = await asyncio.wait_for(proc.communicate(), timeout=5)
+            except asyncio.TimeoutError:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    proc.kill()
+                out, _ = await proc.communicate()
             return 124, out + b"\n[ccllrun Studio] timeout comando"
     return proc.returncode, out
 
@@ -1054,6 +1061,20 @@ def gguf_is_embedding(path):
             n_kv, = struct.unpack("<Q", f.read(8))
             def rd_str():
                 n, = struct.unpack("<Q", f.read(8)); return f.read(n).decode("utf-8", "replace")
+            def skip_str():
+                n, = struct.unpack("<Q", f.read(8)); f.seek(n, 1)
+            def skip_val(t):
+                sizes = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
+                if t in sizes:
+                    f.seek(sizes[t], 1); return
+                if t == 8:
+                    skip_str(); return
+                if t == 9:
+                    et, = struct.unpack("<I", f.read(4)); ln, = struct.unpack("<Q", f.read(8))
+                    for _ in range(ln):
+                        skip_val(et)
+                    return
+                raise ValueError(t)
             def rd_val(t):
                 if t == 0:  return struct.unpack("<B", f.read(1))[0]
                 if t == 1:  return struct.unpack("<b", f.read(1))[0]
@@ -1073,11 +1094,14 @@ def gguf_is_embedding(path):
                 raise ValueError(t)
             name = ""
             for _ in range(n_kv):
-                key = rd_str(); t, = struct.unpack("<I", f.read(4)); val = rd_val(t)
+                key = rd_str(); t, = struct.unpack("<I", f.read(4))
                 if key.endswith(".pooling_type"):
+                    skip_val(t)
                     return "è un modello di embedding, non può servire la chat (usalo in embed_gguf)"
                 if key == "general.name":
-                    name = str(val)
+                    name = str(rd_val(t))
+                else:
+                    skip_val(t)
             if "embedding" in name.lower():
                 return "il nome indica un modello di embedding (usalo in embed_gguf)"
     except Exception:
@@ -1409,7 +1433,7 @@ async def autostart_stack(app):
     cfg = load_config()
     if not cfg.get("studio_autostart", True) or not Path(CCLLRUN_BIN).is_file():
         return
-    start_server_action("start", [(("servers",), None)])
+    start_server_action("start", [(("servers",), 180)])
 
 
 async def stop_stack_on_exit(app):
