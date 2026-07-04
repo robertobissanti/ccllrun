@@ -170,6 +170,7 @@ Tutto ciò che ccllrun non riconosce viene passato a `claude`.
 | `--pdf-mode <m>` | `text` \| `image` \| `hybrid` |
 | `--port <n>` | porta proxy (default 8765) |
 | `--tool-search` / `--no-tool-search` | attiva/disattiva la tool search (scavalca il `settings.json` globale) |
+| `--subagent-small` / `--no-subagent-small` | con tool search attiva, i subagent girano sul modello small (default: attivo) |
 
 ### Osservare i log da un altro terminale
 
@@ -228,7 +229,7 @@ L'app **non viene distribuita già compilata**: la costruisci tu con `make`. È 
 - **Formule LaTeX** nelle risposte tramite MathJax vendorizzato (`$...$`, `$$...$$`, `\(...\)`, `\[...\]`), renderizzate offline come SVG.
 - **Comandi slash** con autocompletamento: `/context`, `/memory`, `/compact`, `/cost`, `/init`, più i comandi custom del progetto.
 - **Stato**: toggle Avvia/Ferma + Riavvia, card di salute dei server, setup doctor con i rimedi.
-- **Server MCP**: editor grafico o JSON raw di `~/.ccllrun/mcp_servers.json`. MCP locali a comando e MCP remoti via URL vengono iniettati nella prossima chat Studio senza riavviare lo stack. Con Accesso LAN attivo, tutti gli utenti remoti condividono la stessa configurazione MCP server-side e gli stessi permessi.
+- **Server MCP**: editor grafico o JSON raw di `~/.ccllrun/mcp_servers.json` (server extra solo per Studio). I server globali di `~/.claude.json` — che ogni sessione Claude Code carica, chat di Studio incluse — sono mostrati sotto in una card in **sola lettura**: si gestiscono con `claude mcp` dal terminale, e `~/.claude.json` resta l'unica fonte di verità. Un server Studio omonimo di uno globale mostra un avviso, perché nelle chat di Studio la sua definizione sostituisce quella globale. MCP locali a comando e MCP remoti via URL vengono iniettati nella prossima chat Studio senza riavviare lo stack. Con Accesso LAN attivo, tutti gli utenti remoti condividono la stessa configurazione MCP server-side e gli stessi permessi.
 - **Config**: editor grafico (o JSON raw) di `~/.ccllrun/config.json`, con sezioni Base/Avanzate, label e tooltip localizzati (`it`, `en`, `es`, `fr`, `de`, `pt`) e unità esplicite per token/slot. La UI usa "LLM grande" e "LLM piccolo", anche se le chiavi interne restano `big` e `small`. Dopo le modifiche ai parametri dei server: Riavvia.
 - **Log** live di big/small/proxy.
 - **Info** con versione 0.1, email dell'autore, copyright e licenza MIT.
@@ -283,9 +284,11 @@ Precedenza (dal più debole al più forte): **default interni → `~/.ccllrun/co
 | `model_embed` | — | — | `embed` | alias API del modello embedding |
 | `llama_bin` | `ccllrun_LLAMA_BIN` | — | `llama-server` | binario llama-server |
 | `extra_big_flags` | — | — | `""` | flag extra per il big, es. `"--mlock --kv-unified"` |
+| `extra_small_flags` | — | — | `""` | flag extra per il small, es. `"--jinja"` (necessario per il tool calling dei subagent su llama.cpp) |
 | `cc_auto_compact_window` | — | — | 115000 | soglia di auto-compact di Claude Code (tienila **sotto `ctx_big`**) |
 | `cc_max_output_tokens` | — | — | 32000 | output massimo di Claude Code |
 | `cc_tool_search` | — | — | `false` | attiva la tool search di Claude Code (prefill più veloce con molti server MCP; opzione d'avvio) |
+| `cc_subagent_small` | — | — | `true` | con tool search attiva, i subagent girano sul modello small (`CLAUDE_CODE_SUBAGENT_MODEL`) |
 | `studio_markdown` | — | — | `true` | rendering markdown nella chat di Studio |
 | `studio_autostart` | — | — | `true` | Studio avvia lo stack all'apertura |
 | `studio_lan_enabled` | — | — | `false` | espone Studio sulla LAN al prossimo avvio; usare solo su reti fidate |
@@ -293,6 +296,8 @@ Precedenza (dal più debole al più forte): **default interni → `~/.ccllrun/co
 Il ragionamento dietro queste manopole — separazione big/small, la distinzione contesto/memoria/cache, la stabilità del prompt-cache e `cc_auto_compact_window` — è spiegato nelle **Note di design** più sotto.
 
 > **Su `cc_tool_search`.** La tool search di Claude Code (`ENABLE_TOOL_SEARCH`) invia solo pochi tool per richiesta e carica gli altri su richiesta: con molti server MCP collegati il prefill diventa molto più veloce. Si attiva da sola solo su un endpoint first-party Anthropic, quindi dietro un proxy va abilitata a mano. Il proxy inoltra i blocchi `tool_reference` su cui la feature si basa, quindi funziona end-to-end. Si comporta come **opzione d'avvio**: nella chat di Studio il valore viene congelato al primo turno di una conversazione (cambiarlo a metà romperebbe le tool call in volo), e ccllrun imposta `ENABLE_TOOL_SEARCH` di conseguenza, scavalcando quanto presente nel `settings.json` globale. Default off — attivala se hai molti server MCP e vuoi un prefill più veloce.
+
+> **Compagni della tool search.** Con la tool search attiva, ccllrun aggiunge due cose. La prima: appende al system prompt del modello big una riga con i **nomi** dei server MCP configurati (letti da `~/.claude.json`, più il `mcp_servers.json` di Studio nell'app) — solo i nomi, mai gli schemi dei tool, che restano deferred. I modelli locali non leggono in modo affidabile i promemoria sui tool deferred: senza questa nota tendono a negare che gli MCP esistano o a frugare nei file di config; con la nota sanno cosa esiste dal primo turno e caricano solo i tool del server rilevante con una query `ToolSearch` mirata (`+<nome server>`), tenendo leggero il prefill (~11k token di base Claude Code invece di quelli più tutti gli schemi MCP). La nota vive nel system prompt, rimandato a ogni turno, quindi sopravvive all'auto-compact. La seconda: con `cc_subagent_small` (default `true`) imposta `CLAUDE_CODE_SUBAGENT_MODEL` al modello small, così i subagent (Explore, general-purpose, …) pagano il loro prefill sul server small; viene saltato se il modello small è disattivato (`no_small`), e versioni di Claude Code meno recenti (< 2.1.196) possono ignorare la variabile. Entrambe le cose sono no-op con tool search spenta, dove comunque tutti gli schemi vengono inviati in anticipo. Due note pratiche: caricare i tool di un server a metà conversazione cambia il prefisso serializzato, quindi quel turno paga un cache-miss una tantum sul prompt-cache — meglio un caricamento mirato che ricerche esplorative; e perché i subagent possano chiamare tool sul modello small, il llama-server del small deve avere il tool calling attivo — imposta `extra_small_flags: "--jinja"` (llama.cpp applica il chat template del modello, e quindi il tool calling, solo con `--jinja`).
 
 ### Note di design — a *cosa serve* ogni gruppo di opzioni
 

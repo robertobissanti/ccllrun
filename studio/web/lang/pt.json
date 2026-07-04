@@ -9,6 +9,9 @@
     "relaunchAsk": "Configurações salvas. Reiniciar o ccllrun Studio agora para aplicá-las? Os modelos continuam ativos.",
     "mcpTitle": "Servidores MCP",
     "mcpSub": "~/.ccllrun/mcp_servers.json — ativos a partir do próximo chat iniciado no Studio, sem reiniciar. Com o acesso LAN ativo, quem se conecta remotamente usa estes mesmos servidores: continuam a rodar neste Mac, com as suas permissões.",
+    "mcpGlobalTitle": "Servidores globais (~/.claude.json)",
+    "mcpGlobalRo": "Somente leitura: valem para todas as sessões do Claude Code e são geridos no terminal com «claude mcp». Abaixo, adicione apenas servidores extra para o Studio.",
+    "mcpShadow": "⚠ Mesmo nome de um servidor global: nos chats do Studio esta definição o substitui.",
     "mcpNamePh": "nome-servidor",
     "mcpType": "Tipo",
     "mcpTypeLocal": "Local (comando)",
@@ -169,6 +172,10 @@
       "Flags extra (big)",
       "Opções adicionais passadas ao servidor LLM grande. Use apenas se souber o que cada flag faz."
     ],
+    "extra_small_flags": [
+      "Flags extra (small)",
+      "Opções adicionais passadas ao servidor LLM pequeno, p. ex. --jinja para o tool calling dos subagentes."
+    ],
     "cc_auto_compact_window": [
       "Janela auto-compact",
       "Quando o chat passa aproximadamente deste número de tokens, Claude Code compacta mensagens antigas."
@@ -180,6 +187,10 @@
     "cc_tool_search": [
       "Tool search",
       "Carrega ferramentas só quando necessário. Pode acelerar o início com muitos MCPs; vale a partir do próximo chat."
+    ],
+    "cc_subagent_small": [
+      "Subagentes no LLM pequeno",
+      "Com tool search ativa, os subagentes usam o LLM pequeno: o prefill das subtarefas não pesa no grande. Ignorado se a tool search estiver desligada."
     ],
     "kb_dir": [
       "Knowledge base",

@@ -86,7 +86,22 @@ DEFAULTS = {
     "studio_autostart": True,
     "studio_lan_enabled": False,
     "cc_tool_search": False,
+    "cc_subagent_small": True,
 }
+
+# Nomi dei server MCP per la nota nel system prompt del big (con tool search
+# attiva): SOLO i nomi, mai i tool o gli schemi, che devono restare deferred.
+# Unione dei server di Studio + i globali di ~/.claude.json (claude -p carica
+# entrambi). NB: nota duplicata nello script ccllrun (MCP_NAMES) -- se tocchi
+# una, allinea l'altra.
+def mcp_server_names():
+    names = set(load_mcp_servers().keys())
+    try:
+        cfg = json.loads((Path.home() / ".claude.json").read_text())
+        names |= set((cfg.get("mcpServers") or {}).keys())
+    except Exception:
+        pass
+    return ", ".join(sorted(names))
 
 LOGS = {"big": "llama-big.log", "small": "llama-small.log", "proxy": "proxy.log"}
 DOWNLOADS = {}
@@ -701,6 +716,13 @@ async def api_claude(request):
         # per sessione: un cambio a meta' conversazione non ha effetto.
         "ENABLE_TOOL_SEARCH": "1" if tool_search else "",
     })
+    # con tool search attiva i subagent girano sul modello small: il proxy
+    # instrada il nome small a UPSTREAM_SMALL, cosi' i sub-task pagano il
+    # prefill li' e il big resta leggero. "" = eredita il modello big.
+    subagent_model = (str(cfg.get("model_small", "small-fast"))
+                      if tool_search and cfg.get("cc_subagent_small", True)
+                         and not cfg.get("no_small") else "")
+    env["CLAUDE_CODE_SUBAGENT_MODEL"] = subagent_model
     perm_mode = data.get("permission_mode") or "acceptEdits"
     cmd = [CLAUDE_BIN, "-p", "--output-format", "stream-json", "--verbose",
            "--permission-mode", perm_mode]
@@ -709,6 +731,18 @@ async def api_claude(request):
     # (switch "Token live"): aumenta il traffico, quindi solo se richiesto.
     if data.get("partial"):
         cmd += ["--include-partial-messages"]
+    # Con tool search attiva, nel system prompt del big vanno i NOMI dei server
+    # MCP (gli schemi dei tool restano deferred): il big fa ToolSearch mirati
+    # un server alla volta senza frugare nei file di config. La nota vive nel
+    # system prompt, rimandato a ogni turno: sopravvive all'auto-compact.
+    # Allineata allo script ccllrun.
+    if tool_search:
+        cmd += ["--append-system-prompt",
+                ("Nota ccllrun: i tool MCP sono deferred e non elencati qui. I server "
+                 "MCP disponibili sono: " + (mcp_server_names() or "(nessuno)") + ". "
+                 "Carica i tool del solo server rilevante con ToolSearch (query "
+                 "'+<nome server>'). Non ricostruire l'elenco leggendo file di "
+                 "configurazione.")]
     # server MCP dell'utente (configurati in Studio) vanno sempre passati,
     # indipendentemente dalla modalita' di permesso.
     mcp_servers = dict(load_mcp_servers())
@@ -1505,11 +1539,30 @@ async def api_config_put(request):
     return web.json_response({"ok": True})
 
 
-async def api_mcp_get(request):
+def global_mcp_servers():
+    """Server MCP globali di ~/.claude.json, riassunti per la UI (sola lettura:
+    Studio non scrive mai quel file; si modificano con `claude mcp`)."""
+    out = {}
     try:
-        return web.json_response({"ok": True, "text": MCP_FILE.read_text()})
+        cfg = json.loads((Path.home() / ".claude.json").read_text())
+        for name, srv in (cfg.get("mcpServers") or {}).items():
+            if not isinstance(srv, dict):
+                continue
+            detail = srv.get("url") or " ".join(
+                [str(srv.get("command", ""))] + [str(a) for a in (srv.get("args") or [])]).strip()
+            out[name] = {"kind": "remote" if srv.get("url") else "local", "detail": detail}
+    except Exception:
+        pass
+    return out
+
+
+async def api_mcp_get(request):
+    glob = global_mcp_servers()
+    try:
+        return web.json_response({"ok": True, "text": MCP_FILE.read_text(), "global": glob})
     except FileNotFoundError:
-        return web.json_response({"ok": True, "text": "{\n  \"mcpServers\": {}\n}\n", "missing": True})
+        return web.json_response({"ok": True, "text": "{\n  \"mcpServers\": {}\n}\n",
+                                  "missing": True, "global": glob})
 
 
 async def api_mcp_put(request):

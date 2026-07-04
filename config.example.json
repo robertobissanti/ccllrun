@@ -34,11 +34,13 @@
   "model_small": "small-fast",
   "no_small": false,
   "extra_big_flags": "",
+  "extra_small_flags": "",
 
   "cc_auto_compact_window": 115000,
   "cc_max_output_tokens": 32000,
 
   "studio_markdown": true,
   "studio_autostart": true,
-  "cc_tool_search": false
+  "cc_tool_search": false,
+  "cc_subagent_small": true
 }

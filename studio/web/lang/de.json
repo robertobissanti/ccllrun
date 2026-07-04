@@ -9,6 +9,9 @@
     "relaunchAsk": "Einstellungen gespeichert. ccllrun Studio jetzt neu starten, um sie zu übernehmen? Die Modelle laufen weiter.",
     "mcpTitle": "MCP-Server",
     "mcpSub": "~/.ccllrun/mcp_servers.json — aktiv ab dem nächsten in Studio gestarteten Chat, kein Neustart nötig. Bei aktiviertem LAN-Zugriff nutzen Remote-Benutzer dieselben Server: sie laufen weiterhin auf diesem Mac, mit deinen Berechtigungen.",
+    "mcpGlobalTitle": "Globale Server (~/.claude.json)",
+    "mcpGlobalRo": "Nur Lesen: Sie gelten für alle Claude-Code-Sitzungen und werden im Terminal mit „claude mcp“ verwaltet. Unten nur zusätzliche Server für Studio hinzufügen.",
+    "mcpShadow": "⚠ Gleicher Name wie ein globaler Server: In Studio-Chats ersetzt diese Definition ihn.",
     "mcpNamePh": "server-name",
     "mcpType": "Typ",
     "mcpTypeLocal": "Lokal (Befehl)",
@@ -169,6 +172,10 @@
       "Extra-Flags (big)",
       "Zusätzliche Optionen für den großes LLM-Server. Nur nutzen, wenn jede Option klar ist."
     ],
+    "extra_small_flags": [
+      "Extra-Flags (small)",
+      "Zusätzliche Optionen für den kleinen LLM-Server, z. B. --jinja für das Tool-Calling der Subagenten."
+    ],
     "cc_auto_compact_window": [
       "Auto-compact window",
       "Wenn der Chat ungefähr diese Tokenzahl überschreitet, komprimiert Claude Code alte Nachrichten."
@@ -180,6 +187,10 @@
     "cc_tool_search": [
       "Tool search",
       "Lädt Tools nur bei Bedarf. Kann den Start mit vielen MCPs beschleunigen; gilt ab dem nächsten Chat."
+    ],
+    "cc_subagent_small": [
+      "Subagenten auf kleinem LLM",
+      "Bei aktiver Tool search laufen Subagenten auf dem kleinen LLM: das Prefill der Teilaufgaben belastet das große nicht. Ohne Tool search wirkungslos."
     ],
     "kb_dir": [
       "Knowledge base",

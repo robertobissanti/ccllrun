@@ -170,6 +170,7 @@ Anything ccllrun doesn't recognize is passed through to `claude`.
 | `--pdf-mode <m>` | `text` \| `image` \| `hybrid` |
 | `--port <n>` | proxy port (default 8765) |
 | `--tool-search` / `--no-tool-search` | enable/disable tool search (overrides global `settings.json`) |
+| `--subagent-small` / `--no-subagent-small` | with tool search on, run subagents on the small model (default: on) |
 
 ### Watching the logs from another terminal
 
@@ -228,7 +229,7 @@ The app is **not distributed pre-built**: you compile it yourself with `make`. T
 - **LaTeX math** in replies through vendored MathJax (`$...$`, `$$...$$`, `\(...\)`, `\[...\]`), rendered offline as SVG.
 - **Slash commands** with autocomplete: `/context`, `/memory`, `/compact`, `/cost`, `/init`, plus the project's custom commands.
 - **Status**: Start/Stop toggle + Restart, server health cards, setup doctor with remedies.
-- **Server MCP**: graphical or raw-JSON editor for `~/.ccllrun/mcp_servers.json`. Local command MCPs and remote URL MCPs are injected into the next Studio chat without restarting the stack. With LAN access enabled, all remote users share the same server-side MCP configuration and permissions.
+- **Server MCP**: graphical or raw-JSON editor for `~/.ccllrun/mcp_servers.json` (Studio-only extra servers). The global servers from `~/.claude.json` — which every Claude Code session loads, Studio chats included — are shown below in a **read-only** card: they are managed with `claude mcp` from the terminal, and `~/.claude.json` stays the single source of truth. A Studio server with the same name as a global one shows a warning, since it overrides the global definition in Studio chats. Local command MCPs and remote URL MCPs are injected into the next Studio chat without restarting the stack. With LAN access enabled, all remote users share the same server-side MCP configuration and permissions.
 - **Config**: graphical (or raw JSON) editor for `~/.ccllrun/config.json`, with Basic/Advanced sections, localized labels/tooltips (`it`, `en`, `es`, `fr`, `de`, `pt`) and explicit units for token/slot values. The UI uses "large LLM" and "small LLM" labels even though the underlying config keys remain `big` and `small`. After changing server parameters: Restart.
 - **Live logs** for big/small/proxy.
 - **Info** page with version 0.1, author email, copyright and MIT license.
@@ -283,9 +284,11 @@ Precedence (weakest to strongest): **built-in defaults → `~/.ccllrun/config.js
 | `model_embed` | — | — | `embed` | API alias of the embedding model |
 | `llama_bin` | `ccllrun_LLAMA_BIN` | — | `llama-server` | llama-server binary |
 | `extra_big_flags` | — | — | `""` | extra flags for the big server, e.g. `"--mlock --kv-unified"` |
+| `extra_small_flags` | — | — | `""` | extra flags for the small server, e.g. `"--jinja"` (required for subagent tool calling on llama.cpp) |
 | `cc_auto_compact_window` | — | — | 115000 | Claude Code auto-compact threshold (keep it **below `ctx_big`**) |
 | `cc_max_output_tokens` | — | — | 32000 | Claude Code max output |
 | `cc_tool_search` | — | — | `false` | enable Claude Code tool search (faster prefill with many MCP servers; startup option) |
+| `cc_subagent_small` | — | — | `true` | with tool search on, subagents run on the small model (`CLAUDE_CODE_SUBAGENT_MODEL`) |
 | `studio_markdown` | — | — | `true` | markdown rendering in Studio's chat |
 | `studio_autostart` | — | — | `true` | Studio starts the stack on launch |
 | `studio_lan_enabled` | — | — | `false` | expose Studio on the LAN on the next launch; use only on trusted networks |
@@ -293,6 +296,8 @@ Precedence (weakest to strongest): **built-in defaults → `~/.ccllrun/config.js
 The reasoning behind these knobs — big/small split, the context/memory/cache distinction, prompt-cache stability and `cc_auto_compact_window` — is explained in **Design notes** below.
 
 > **About `cc_tool_search`.** Claude Code's tool search (`ENABLE_TOOL_SEARCH`) sends only a few tools per request and loads the rest on demand, which makes the prefill much faster when you have many MCP servers connected. It only activates by itself on a first-party Anthropic endpoint, so behind a proxy you must opt in. The proxy forwards the `tool_reference` blocks the feature relies on, so it works end-to-end. It behaves as a **startup option**: in Studio's chat the value is frozen at the first turn of a conversation (changing it mid-conversation would break in-flight tool calls), and ccllrun sets `ENABLE_TOOL_SEARCH` accordingly, overriding whatever is in your global `settings.json`. Default off — turn it on if you have many MCP servers and want a faster prefill.
+
+> **Tool search companions.** When tool search is on, ccllrun adds two things. First, it appends a one-line note to the big model's system prompt listing the **names** of the configured MCP servers (read from `~/.claude.json`, plus Studio's own `mcp_servers.json` in the app) — names only, never the tool schemas, which stay deferred. Local models don't reliably read the deferred-tool reminders, so without this note they tend to claim MCP servers don't exist or grep config files; with it, the model knows what exists from turn one and loads only the relevant server's tools with a targeted `ToolSearch` query (`+<server name>`), keeping the prefill light (~11k tokens of Claude Code baseline instead of that plus every MCP schema). The note lives in the system prompt, which is re-sent every turn, so it survives auto-compaction. Second, with `cc_subagent_small` (default `true`) it sets `CLAUDE_CODE_SUBAGENT_MODEL` to the small model, so subagents (Explore, general-purpose, …) pay their prefill on the small server; it is skipped when the small model is disabled (`no_small`), and older Claude Code versions (< 2.1.196) may ignore the variable. Both are no-ops when tool search is off, where all tool schemas are sent upfront anyway. Two practical notes: loading a server's tools mid-conversation changes the serialized prefix, so that turn pays a one-off prompt-cache miss — prefer one targeted load over exploratory searches; and for subagents to call tools on the small model, the small llama-server needs tool calling enabled — set `extra_small_flags: "--jinja"` (llama.cpp only applies the model's chat template, and thus tool calling, with `--jinja`).
 
 ### Design notes — what each group of options is *for*
 

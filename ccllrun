@@ -51,6 +51,7 @@ PRESENCE_PENALTY=1.5
 MMPROJ=""               # Empty auto-detects mmproj-*.gguf next to BIG_GGUF.
 NO_SMALL=0
 EXTRA_BIG_FLAGS=""      # Extra flags passed as-is to the big llama-server.
+EXTRA_SMALL_FLAGS=""    # Extra flags passed as-is to the small llama-server (e.g. --jinja for tool calling).
 # Maximum Claude Code output. Keep this below CTX_BIG to leave room for prompt
 # context and avoid Metal OOMs in llama-server.
 CC_MAX_OUTPUT_TOKENS=32000
@@ -63,6 +64,10 @@ CC_AUTO_COMPACT_WINDOW=115000
 # rest on demand. It can reduce prefill cost with many MCP servers, but it is a
 # startup option and depends on proxy support for tool references. Default off.
 CC_TOOL_SEARCH=0
+# With tool search ON, route Claude Code subagents to the small model
+# (CLAUDE_CODE_SUBAGENT_MODEL) so sub-tasks pay their prefill on the small
+# server and the big model stays light. No effect when tool search is off.
+CC_SUBAGENT_SMALL=1
 
 # ---------- JSON config helpers ----------
 json_get() {  # json_get <file> <key>
@@ -112,8 +117,10 @@ apply_config() {  # apply_config <file>
     "KV_TYPE kv_type" \
     "NGL ngl" "PARALLEL parallel" "PARALLEL_SMALL parallel_small" "REASONING_BUDGET reasoning_budget" \
     "PRESENCE_PENALTY presence_penalty" "MMPROJ mmproj" "NO_SMALL no_small" \
-    "EXTRA_BIG_FLAGS extra_big_flags" "CC_MAX_OUTPUT_TOKENS cc_max_output_tokens" \
-    "CC_AUTO_COMPACT_WINDOW cc_auto_compact_window" "CC_TOOL_SEARCH cc_tool_search"
+    "EXTRA_BIG_FLAGS extra_big_flags" "EXTRA_SMALL_FLAGS extra_small_flags" \
+    "CC_MAX_OUTPUT_TOKENS cc_max_output_tokens" \
+    "CC_AUTO_COMPACT_WINDOW cc_auto_compact_window" "CC_TOOL_SEARCH cc_tool_search" \
+    "CC_SUBAGENT_SMALL cc_subagent_small"
   do
     set -- $pair
     v="$(json_get "$f" "$2")"
@@ -152,6 +159,9 @@ Opzioni:
   --tool-search          attiva la tool search di Claude Code (prefill piu' veloce
                          con molti server MCP; opzione d'avvio)
   --no-tool-search       disattiva la tool search (scavalca settings.json globale)
+  --subagent-small       con tool search attiva, i subagent girano sul modello
+                         small (default: attivo)
+  --no-subagent-small    i subagent ereditano il modello della conversazione
   stop                   ferma i llama-server
   logs [big|small|proxy] segui il log indicato (tail -f, default: big)
   --help-ccllrun         questo aiuto
@@ -159,8 +169,8 @@ Opzioni:
 Config JSON ($CONFIG_FILE), chiavi: backend, big_gguf, small_gguf, big_mlx, small_mlx, ctx_big, ctx_small,
 batch, batch_small, ubatch, ubatch_small, cache_reuse, cache_reuse_small, kv_type, ngl, parallel, parallel_small, reasoning_budget, presence_penalty, mmproj,
 pdf_mode, proxy_port, big_port, small_port, embed_port, embed_gguf, model_embed, kb_dir, model_big, model_small,
-no_small, extra_big_flags, llama_bin, mlx_bin, cc_auto_compact_window,
-cc_max_output_tokens, cc_tool_search.
+no_small, extra_big_flags, extra_small_flags, llama_bin, mlx_bin, cc_auto_compact_window,
+cc_max_output_tokens, cc_tool_search, cc_subagent_small.
 EOF
 }
 
@@ -190,6 +200,8 @@ while [[ $# -gt 0 ]]; do
     --port)          CLI_OVERRIDES+=("PORT=$2"); shift 2 ;;
     --tool-search)   CLI_OVERRIDES+=("CC_TOOL_SEARCH=1"); shift ;;
     --no-tool-search) CLI_OVERRIDES+=("CC_TOOL_SEARCH=0"); shift ;;
+    --subagent-small) CLI_OVERRIDES+=("CC_SUBAGENT_SMALL=1"); shift ;;
+    --no-subagent-small) CLI_OVERRIDES+=("CC_SUBAGENT_SMALL=0"); shift ;;
     --help-ccllrun)  usage_ccllrun; exit 0 ;;
     *)               CLAUDE_ARGS+=("$1"); shift ;;
   esac
@@ -556,9 +568,11 @@ else
     SMALL_UBATCH="${UBATCH_SMALL:-$SMALL_BATCH}"
     SMALL_CACHE_REUSE="${CACHE_REUSE_SMALL:-$CACHE_REUSE}"
     echo "[ccllrun] avvio $MODEL_SMALL su :$SMALL_PORT (ctx=$CTX_SMALL batch=$SMALL_BATCH ubatch=$SMALL_UBATCH parallel=$SMALL_PARALLEL)..."
+    # shellcheck disable=SC2086
     nohup "$LLAMA_BIN" --model "$SMALL_GGUF" --alias "$MODEL_SMALL" \
       --ctx-size "$CTX_SMALL" -b "$SMALL_BATCH" -ub "$SMALL_UBATCH" -fa on -ngl "$NGL" \
       --cache-reuse "$SMALL_CACHE_REUSE" --port "$SMALL_PORT" --parallel "$SMALL_PARALLEL" \
+      $EXTRA_SMALL_FLAGS \
       >> "$CC_DIR/llama-small.log" 2>&1 &
     echo $! > "$CC_DIR/llama-small.pid"
     if ! wait_health "$SMALL_PORT"; then
@@ -688,6 +702,36 @@ else
   TOOL_SEARCH_ENV=""
 fi
 
+# Con tool search attiva: 1) subagent sul modello small (il proxy instrada il
+# nome small a UPSTREAM_SMALL, cosi' i sub-task pagano il prefill sul small e
+# il big resta leggero); 2) nota nel system prompt del big con i NOMI dei
+# server MCP letti da ~/.claude.json -- solo i nomi, mai i tool o gli schemi
+# (quelli restano deferred, altrimenti la tool search non serve). Il big fa
+# poi ToolSearch mirati un server alla volta. La nota vive nel system prompt,
+# che Claude Code rimanda a ogni turno: sopravvive all'auto-compact.
+# Entrambi senza effetto con tool search disattivata.
+# NB: nota duplicata in studio/server.py (mcp_server_names) -- se tocchi una,
+# allinea l'altra.
+SUBAGENT_MODEL_ENV=""
+TOOLSEARCH_FLAGS=()
+if [[ -n "$TOOL_SEARCH_ENV" ]]; then
+  if [[ ( "$CC_SUBAGENT_SMALL" == "1" || "$CC_SUBAGENT_SMALL" == "true" ) && "$NO_SMALL" != "1" ]]; then
+    SUBAGENT_MODEL_ENV="$MODEL_SMALL"
+  fi
+  MCP_NAMES="$(python3 - <<'PY' 2>/dev/null
+import json, os
+names = []
+try:
+    cfg = json.load(open(os.path.expanduser("~/.claude.json")))
+    names += list((cfg.get("mcpServers") or {}).keys())
+except Exception:
+    pass
+print(", ".join(sorted(set(names))))
+PY
+)"
+  TOOLSEARCH_FLAGS=(--append-system-prompt "Nota ccllrun: i tool MCP sono deferred e non elencati qui. I server MCP disponibili sono: ${MCP_NAMES:-(nessuno)}. Carica i tool del solo server rilevante con ToolSearch (query '+<nome server>'). Non ricostruire l'elenco leggendo file di configurazione.")
+fi
+
 build_kb_flags() {
   # Add the configured knowledge-base directory to Claude Code's readable roots.
   KB_FLAGS=()
@@ -709,7 +753,8 @@ ANTHROPIC_SMALL_FAST_MODEL="$MODEL_SMALL" \
 CLAUDE_CODE_AUTO_COMPACT_WINDOW="${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-$CC_AUTO_COMPACT_WINDOW}" \
 CLAUDE_CODE_MAX_OUTPUT_TOKENS="${CLAUDE_CODE_MAX_OUTPUT_TOKENS:-$CC_MAX_OUTPUT_TOKENS}" \
 ENABLE_TOOL_SEARCH="$TOOL_SEARCH_ENV" \
-claude ${KB_FLAGS[@]+"${KB_FLAGS[@]}"} ${CLAUDE_ARGS[@]+"${CLAUDE_ARGS[@]}"}
+CLAUDE_CODE_SUBAGENT_MODEL="$SUBAGENT_MODEL_ENV" \
+claude ${TOOLSEARCH_FLAGS[@]+"${TOOLSEARCH_FLAGS[@]}"} ${KB_FLAGS[@]+"${KB_FLAGS[@]}"} ${CLAUDE_ARGS[@]+"${CLAUDE_ARGS[@]}"}
 code=$?
 [[ -n "$PROXY_PID" ]] && kill "$PROXY_PID" 2>/dev/null
 trap - INT TERM

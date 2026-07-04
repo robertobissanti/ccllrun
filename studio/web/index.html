@@ -880,6 +880,7 @@
       <button id="btnMcpReload">Ricarica</button>
       <span id="mcpMsg"></span>
     </div>
+    <div id="mcpGlobal" style="margin-top:28px"></div>
   </div></div>
 
   <!-- ============ LOG ============ -->
@@ -2477,7 +2478,8 @@ async function refreshStatus() {
     <div class="card"><h3><span class="dot ${s.small.up ? "ok" : "err"}"></span> Modello small
         <span class="badge ${s.small.up ? "up" : "down"}" style="margin-left:auto">${s.small.up ? "attivo" : "fermo"}</span></h3>
       <div class="srv"><b>${esc(s.small.alias || "")}</b><span class="badge">:${s.small.port}</span></div>
-      <div class="detail">${s.small.pid ? "pid " + s.small.pid : config.no_small ? "disattivato (no_small)" : ""}</div></div>
+      <div class="detail">${config.no_small ? "" : esc((s.small.model_path || "").split("/").pop() || "")}</div>
+      <div class="detail">${config.no_small ? "disattivato (no_small)" : "contesto " + fmtCtx(s.small.ctx) + (s.small.pid ? " · pid " + s.small.pid : "")}</div></div>
     <div class="card"><h3><span class="dot ${s.proxy.up ? "ok" : "err"}"></span> Proxy Anthropic
         <span class="badge ${s.proxy.up ? "up" : "down"}" style="margin-left:auto">${s.proxy.up ? "attivo" : "fermo"}</span></h3>
       <div class="srv"><b>ANTHROPIC_BASE_URL</b><span class="badge">:${s.proxy.port}</span></div>
@@ -2677,6 +2679,7 @@ const CFG_SCHEMA = [
   { k: "llama_bin", t: "text", l: "Binario llama-server", d: "", def: "llama-server" },
   { k: "mlx_bin", t: "text", l: "Binario mlx-lm", d: "comando server MLX, es. mlx_lm.server", def: "mlx_lm.server" },
   { k: "extra_big_flags", t: "text", l: "Flag extra (big)", d: "passati così come sono, es. --mlock --kv-unified", def: "" },
+  { k: "extra_small_flags", t: "text", l: "Flag extra (small)", d: "passati così come sono al server small, es. --jinja per il tool calling dei subagent", def: "" },
   { sect: "Claude Code" },
   { k: "cc_auto_compact_window", t: "num", l: "Auto-compact window",
     d: "Quando la chat supera circa questo numero di token, Claude Code compatta i messaggi vecchi per liberare contesto.", def: 115000, unit: "token" },
@@ -2684,6 +2687,8 @@ const CFG_SCHEMA = [
     d: "Numero massimo di token che Claude Code può generare in una risposta.", def: 32000, unit: "token" },
   { k: "cc_tool_search", t: "switch", l: "Tool search",
     d: "prefill più veloce con molti MCP (carica i tool on-demand); il proxy ora inoltra i blocchi tool_reference. Vale dalla prossima chat: è un'opzione d'avvio", def: false },
+  { k: "cc_subagent_small", t: "switch", l: "Subagent su LLM piccolo",
+    d: "con tool search attiva i subagent (Explore, general-purpose, ...) girano sull'LLM piccolo: il prefill dei sub-task non pesa sul grande. Ignorato se la tool search è spenta", def: true },
   { k: "kb_dir", t: "text", pick: "dir", l: "Knowledge base",
     d: "cartella globale aggiunta a Claude Code con --add-dir; vuoto = disattivata", def: "" },
   { sect: "Studio" },
@@ -3006,9 +3011,34 @@ function mcpObjToServers(obj) {
   }));
 }
 
+/* server globali di ~/.claude.json: sola lettura, Studio non li scrive mai */
+let mcpGlobalServers = {};
+
+function renderMcpGlobal() {
+  const names = Object.keys(mcpGlobalServers).sort();
+  const box = $("#mcpGlobal");
+  if (!names.length) { box.innerHTML = ""; return; }
+  const rows = names.map(n => {
+    const g = mcpGlobalServers[n];
+    const kind = g.kind === "remote" ? cfgText("ui.mcpTypeRemote", "Remoto (URL)")
+                                     : cfgText("ui.mcpTypeLocal", "Locale (comando)");
+    return `<div class="mcpItem" style="align-items:baseline; gap:8px">
+      <b>${esc(n)}</b><span class="badge">${esc(kind)}</span>
+      <span class="sub" style="flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap">${esc(g.detail || "")}</span>
+    </div>`;
+  }).join("");
+  box.innerHTML = `<div class="card">
+    <h3 style="margin-top:0">${esc(cfgText("ui.mcpGlobalTitle", "Server globali (~/.claude.json)"))}</h3>
+    <div class="sub">${esc(cfgText("ui.mcpGlobalRo", "Sola lettura: valgono per tutte le sessioni Claude Code e si modificano dal terminale con «claude mcp». Qui sotto aggiungi solo server extra per Studio."))}</div>
+    ${rows}</div>`;
+}
+
 function mcpCardHtml(s, i) {
   const isRemote = s.kind === "remote";
   const delTip = esc(cfgText("ui.mcpRemoveTip", "rimuovi"));
+  const shadow = mcpGlobalServers[s.name]
+    ? `<div class="sub" style="color:var(--err)">${esc(cfgText("ui.mcpShadow", "⚠ Omonimo di un server globale: nelle chat di Studio questa definizione lo sostituisce."))}</div>`
+    : "";
   const argRows = s.args.map((a, j) => `
     <div class="mcpItem" data-arg="${j}">
       <input type="text" value="${esc(a)}" placeholder="${esc(cfgText("ui.mcpArgPh", "argomento"))}">
@@ -3030,6 +3060,7 @@ function mcpCardHtml(s, i) {
       </select>
       <button type="button" class="mcpIconBtn mcpDel" title="${esc(cfgText("ui.mcpRemoveServer", "Rimuovi server"))}">✕</button>
     </div>
+    ${shadow}
     <div class="mcpLocalFields" style="display:${isRemote ? "none" : ""}">
       <div class="mcpRow"><span class="fl">${esc(cfgText("ui.mcpCommand", "Comando"))}</span>
         <input type="text" class="mcpCommand" value="${esc(s.command)}" placeholder="${esc(cfgText("ui.mcpCommandPh", "/path/al/binario o /path/venv/bin/python"))}"></div>
@@ -3143,6 +3174,7 @@ function mcpApplyLang() {
   $("#mcpTitle").textContent = cfgText("ui.mcpTitle", "Server MCP");
   $("#mcpSub").textContent = cfgText("ui.mcpSub", $("#mcpSub").textContent);
   $("#btnMcpAdd").textContent = cfgText("ui.mcpAddServer", "+ Aggiungi server MCP");
+  renderMcpGlobal();
   mcpReadCardsIntoState();
   renderMcpForm();
 }
@@ -3151,6 +3183,7 @@ async function loadMcpServers() {
   if (!cfgI18n) await loadCfgLanguage();   // pagina raggiungibile prima delle Impostazioni
   const j = await (await fetch("/api/mcp")).json();
   $("#mcpText").value = j.text;
+  mcpGlobalServers = j.global || {};
   let obj = {};
   try { obj = JSON.parse(j.text).mcpServers || {}; } catch {}
   mcpServers = mcpObjToServers(obj);
