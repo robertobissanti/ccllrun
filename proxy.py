@@ -155,6 +155,49 @@ def sanitize_block(block):
     return [{"type": "text", "text": f"[blocco '{btype}' rimosso]"}]
 
 
+def fold_system_messages(body):
+    """Claude Code (>= 2.1.2xx) puo' mettere messaggi role=system dentro
+    `messages` (es. elenco agent dopo il primo turno user). I template Qwen di
+    llama.cpp sollevano "System message must be at the beginning" e ogni
+    richiesta finisce in 500. Li trasformiamo in testo user avvolto in
+    <system-reminder>, restando nella stessa posizione: niente spostamenti nel
+    prefisso, quindi il prompt-cache resta stabile turno-su-turno."""
+    messages = body.get("messages")
+    if not isinstance(messages, list):
+        return 0
+    out, folded = [], 0
+    for msg in messages:
+        if not isinstance(msg, dict) or msg.get("role") != "system":
+            out.append(msg)
+            continue
+        folded += 1
+        content = msg.get("content")
+        if isinstance(content, str):
+            content = [{"type": "text", "text": content}]
+        blocks = []
+        for block in content or []:
+            if isinstance(block, dict) and block.get("type") == "text":
+                blocks.append({"type": "text",
+                               "text": f"<system-reminder>\n{block.get('text', '')}\n</system-reminder>"})
+            elif isinstance(block, str):
+                blocks.append({"type": "text", "text": f"<system-reminder>\n{block}\n</system-reminder>"})
+            elif isinstance(block, dict):
+                blocks.append(block)
+        if not blocks:
+            continue
+        prev = out[-1] if out else None
+        if isinstance(prev, dict) and prev.get("role") == "user":
+            prev_content = prev.get("content")
+            if isinstance(prev_content, str):
+                prev_content = [{"type": "text", "text": prev_content}]
+            prev["content"] = list(prev_content or []) + blocks
+        else:
+            out.append({"role": "user", "content": blocks})
+    if folded:
+        body["messages"] = out
+    return folded
+
+
 def transform_body(body):
     stats = {"patterns": 0, "pdf": 0, "thinking": 0, "other": 0}
 
@@ -183,6 +226,10 @@ def transform_body(body):
                 stats["other"] += 1
             new_content.extend(result)
         msg["content"] = new_content or [{"type": "text", "text": ""}]
+
+    folded = fold_system_messages(body)
+    if folded:
+        stats["system"] = folded
 
     if any(stats.values()):
         log.info("transform: %s", {k: v for k, v in stats.items() if v})
