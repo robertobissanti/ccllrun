@@ -14,7 +14,10 @@ Sanitizing applied to POST /v1/messages / Sanitizzazione richiesta:
   3. `document` PDF -> text / image / hybrid (CCRUN_PDF_MODE);
   4. flatten array tool_result content to a string (keep tool_reference);
   5. unknown block types -> text placeholder;
-  6. fold role=system messages inside `messages` into user <system-reminder>.
+  6. fold role=system messages inside `messages` into user <system-reminder>;
+  7. repetition guard: the same tool call with the same result N times in a
+     row gets a note telling the model to change approach (local models can
+     loop on an identical Bash call forever).
 
 Routing: ONLY POST /v1/messages, by `model` prefix SMALL_NAME -> UPSTREAM_SMALL.
 /v1/embeddings -> UPSTREAM_EMBED (passthrough, 503 if unset). /health is local.
@@ -30,6 +33,8 @@ Env vars (all optional):
   CCRUN_PDF_MAX_PAGES   max pages when rasterizing   (default 10)
   CCRUN_PDF_DPI         DPI when rasterizing         (default 150)
   CCRUN_PDF_TEXT_MIN    min chars to keep text in hybrid (default 40)
+  CCRUN_REPEAT_LIMIT    identical tool call+result in a row before the
+                        repetition note (default 3; < 2 disables)
 
 Prompt-cache invariant / Invariante prompt-cache: the history rendering sent to
 the model (`block_text`) must be byte-stable turn over turn: no opaque ids,
@@ -214,6 +219,61 @@ def fold_system_messages(body: dict) -> int:
     return folded
 
 
+# Repetition guard / Guardia anti-ripetizione. From the REPEAT_LIMIT-th identical
+# (tool call, result) pair in a row, the tool_result gets a note. The note depends
+# only on the history before it, so the rendering is the same on every turn and
+# the prompt cache is preserved.
+# Dalla REPEAT_LIMIT-esima coppia identica (chiamata, risultato) consecutiva il
+# tool_result riceve una nota. Dipende solo dallo storico: resa stabile, cache ok.
+REPEAT_LIMIT = int(os.environ.get("CCRUN_REPEAT_LIMIT", "3"))
+REPEAT_NOTE = ("You have now run this exact tool call {n} times in a row and got the "
+               "same result every time. Running it again will not change the output. "
+               "Do not repeat it: reason about the result, read the relevant code, "
+               "or try a different approach.")
+
+
+def _result_key(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    return json.dumps(content, ensure_ascii=False, sort_keys=True)
+
+
+def mark_repeated_tool_calls(body: dict) -> int:
+    """Append REPEAT_NOTE to tool_results that close a run of >= REPEAT_LIMIT
+    identical (name, input, result) pairs. Returns how many were marked."""
+    if REPEAT_LIMIT < 2:
+        return 0
+    calls: dict = {}
+    prev, run, marked = None, 0, 0
+    for msg in body.get("messages") or []:
+        content = msg.get("content")
+        if not isinstance(content, list):
+            continue
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "tool_use":
+                calls[block.get("id")] = json.dumps(
+                    {"name": block.get("name"), "input": block.get("input", {})},
+                    ensure_ascii=False, sort_keys=True)
+            elif block.get("type") == "tool_result":
+                call = calls.get(block.get("tool_use_id"))
+                key = None if call is None else (call, _result_key(block.get("content")),
+                                                 bool(block.get("is_error")))
+                run = run + 1 if key is not None and key == prev else 1
+                prev = key
+                if key is None or run < REPEAT_LIMIT:
+                    continue
+                note = REPEAT_NOTE.format(n=run)
+                res = block.get("content")
+                if isinstance(res, list):
+                    block["content"] = res + [text_block(f"<system-reminder>\n{note}\n</system-reminder>")]
+                else:
+                    block["content"] = f"{res or ''}\n\n<system-reminder>\n{note}\n</system-reminder>"
+                marked += 1
+    return marked
+
+
 def transform_body(body: dict) -> dict:
     """Apply all sanitizing steps in place and log a one-line summary."""
     stats = {"patterns": 0, "pdf": 0, "thinking": 0, "other": 0}
@@ -247,6 +307,9 @@ def transform_body(body: dict) -> dict:
     folded = fold_system_messages(body)
     if folded:
         stats["system"] = folded
+    repeated = mark_repeated_tool_calls(body)
+    if repeated:
+        stats["repeated"] = repeated
     if any(stats.values()):
         log.info("transform: %s", {k: v for k, v in stats.items() if v})
     return body

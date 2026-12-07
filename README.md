@@ -359,6 +359,7 @@ The config table above is a flat list; this section explains the reasoning behin
 | `CCRUN_PDF_MAX_PAGES` | 10 | max pages when rasterizing PDFs |
 | `CCRUN_PDF_DPI` | 150 | rasterization DPI |
 | `CCRUN_PDF_TEXT_MIN` | 40 | min chars to keep extracted text in `hybrid` mode |
+| `CCRUN_REPEAT_LIMIT` | 3 | identical tool call + result in a row before the proxy tells the model to change approach (anti-loop); `< 2` disables |
 
 ### Studio environment variables
 

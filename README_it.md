@@ -359,6 +359,7 @@ La tabella sopra è un elenco piatto; questa sezione spiega il ragionamento diet
 | `CCRUN_PDF_MAX_PAGES` | 10 | pagine massime nella rasterizzazione PDF |
 | `CCRUN_PDF_DPI` | 150 | DPI di rasterizzazione |
 | `CCRUN_PDF_TEXT_MIN` | 40 | caratteri minimi per tenere il testo estratto in modalità `hybrid` |
+| `CCRUN_REPEAT_LIMIT` | 3 | chiamate tool identiche con lo stesso risultato, consecutive, prima che il proxy dica al modello di cambiare approccio (anti-loop); `< 2` disattiva |
 
 ### Variabili d'ambiente di Studio
 
