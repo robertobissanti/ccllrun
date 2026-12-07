@@ -15,9 +15,10 @@ Sanitizing applied to POST /v1/messages / Sanitizzazione richiesta:
   4. flatten array tool_result content to a string (keep tool_reference);
   5. unknown block types -> text placeholder;
   6. fold role=system messages inside `messages` into user <system-reminder>;
-  7. repetition guard: the same tool call with the same result N times in a
-     row gets a note telling the model to change approach (local models can
-     loop on an identical Bash call forever).
+  7. repetition guard (local models can loop on an identical Bash call forever):
+     a run of identical (tool call, result) pairs is collapsed to its first
+     ones plus a note; at CCRUN_REPEAT_BREAK repeats the proxy ends the turn
+     itself instead of calling the model again.
 
 Routing: ONLY POST /v1/messages, by `model` prefix SMALL_NAME -> UPSTREAM_SMALL.
 /v1/embeddings -> UPSTREAM_EMBED (passthrough, 503 if unset). /health is local.
@@ -34,7 +35,9 @@ Env vars (all optional):
   CCRUN_PDF_DPI         DPI when rasterizing         (default 150)
   CCRUN_PDF_TEXT_MIN    min chars to keep text in hybrid (default 40)
   CCRUN_REPEAT_LIMIT    identical tool call+result in a row before the
-                        repetition note (default 3; < 2 disables)
+                        repeats are collapsed (default 3; < 2 disables)
+  CCRUN_REPEAT_BREAK    identical repeats at the end of the history after
+                        which the proxy ends the turn (default 6; 0 disables)
 
 Prompt-cache invariant / Invariante prompt-cache: the history rendering sent to
 the model (`block_text`) must be byte-stable turn over turn: no opaque ids,
@@ -226,10 +229,116 @@ def fold_system_messages(body: dict) -> int:
 # Dalla REPEAT_LIMIT-esima coppia identica (chiamata, risultato) consecutiva il
 # tool_result riceve una nota. Dipende solo dallo storico: resa stabile, cache ok.
 REPEAT_LIMIT = int(os.environ.get("CCRUN_REPEAT_LIMIT", "3"))
+REPEAT_BREAK = int(os.environ.get("CCRUN_REPEAT_BREAK", "6"))
 REPEAT_NOTE = ("You have now run this exact tool call {n} times in a row and got the "
                "same result every time. Running it again will not change the output. "
                "Do not repeat it: reason about the result, read the relevant code, "
                "or try a different approach.")
+COLLAPSE_NOTE = ("The tool call above was then repeated {n} more times in a row with "
+                 "exactly the same output; those repeats were removed from this context. "
+                 "Running it again will not change anything. Do not repeat it: reason "
+                 "about the output, read the relevant code, or try a different approach.")
+_HIDDEN = ("thinking", "redacted_thinking")
+
+
+def _visible(msg: Any) -> list:
+    content = msg.get("content") if isinstance(msg, dict) else None
+    if not isinstance(content, list):
+        return []
+    return [b for b in content if isinstance(b, dict) and b.get("type") not in _HIDDEN]
+
+
+def _pair_key(asst: Any, user: Any) -> tuple | None:
+    """Key of a clean (assistant: one tool_use) + (user: its one tool_result) pair,
+    ignoring thinking blocks and toolu_ ids; None if the two messages are anything else.
+    Chiave di una coppia pulita tool_use/tool_result (id e thinking ignorati)."""
+    if not (isinstance(asst, dict) and asst.get("role") == "assistant"
+            and isinstance(user, dict) and user.get("role") == "user"):
+        return None
+    a, u = _visible(asst), _visible(user)
+    if len(a) != 1 or len(u) != 1 or a[0].get("type") != "tool_use" \
+            or u[0].get("type") != "tool_result" or u[0].get("tool_use_id") != a[0].get("id"):
+        return None
+    call = json.dumps({"name": a[0].get("name"), "input": a[0].get("input", {})},
+                      ensure_ascii=False, sort_keys=True)
+    return (call, _result_key(u[0].get("content")), bool(u[0].get("is_error")))
+
+
+def repeat_runs(messages: list) -> list[tuple[int, int, tuple]]:
+    """Runs of consecutive identical pairs: [(start_index, pairs, key), ...]."""
+    runs: list[tuple[int, int, tuple]] = []
+    i = 0
+    while i + 1 < len(messages):
+        key = _pair_key(messages[i], messages[i + 1])
+        if key is None:
+            i += 1
+            continue
+        start, n = i, 1
+        while i + 3 < len(messages) and _pair_key(messages[i + 2], messages[i + 3]) == key:
+            i += 2
+            n += 1
+        runs.append((start, n, key))
+        i += 2
+    return runs
+
+
+def trailing_repeats(messages: Any) -> tuple[int, str]:
+    """(pairs, tool name) of the identical run that ends the history, else (0, "")."""
+    if not isinstance(messages, list):
+        return 0, ""
+    for start, n, key in reversed(repeat_runs(messages)):
+        if start + 2 * n == len(messages):
+            return n, json.loads(key[0]).get("name") or "?"
+        break
+    return 0, ""
+
+
+def collapse_repeated_tool_calls(body: dict) -> int:
+    """Keep the first REPEAT_LIMIT-1 pairs of each identical run (>= REPEAT_LIMIT)
+    and drop the rest, noting it on the last kept result. Depends only on the
+    history -> same rendering on every turn. Returns how many pairs were dropped.
+    Tiene le prime REPEAT_LIMIT-1 coppie di ogni serie identica e toglie le altre."""
+    messages = body.get("messages")
+    if REPEAT_LIMIT < 2 or not isinstance(messages, list):
+        return 0
+    keep = REPEAT_LIMIT - 1
+    drop: set[int] = set()
+    for start, n, _key in repeat_runs(messages):
+        if n < REPEAT_LIMIT:
+            continue
+        result = _visible(messages[start + 2 * keep - 1])[0]
+        note = text_block("<system-reminder>\n" + COLLAPSE_NOTE.format(n=n - keep)
+                          + "\n</system-reminder>")
+        res = result.get("content")
+        if isinstance(res, list):
+            result["content"] = res + [note]
+        else:
+            result["content"] = f"{res or ''}\n\n{note['text']}"
+        drop.update(range(start + 2 * keep, start + 2 * n))
+    if drop:
+        body["messages"] = [m for i, m in enumerate(messages) if i not in drop]
+    return len(drop) // 2
+
+
+def repeat_break_message(data: Any) -> dict | None:
+    """Anthropic message that ends the turn when the history ends with
+    >= REPEAT_BREAK identical pairs; None otherwise.
+    Messaggio che chiude il turno quando lo storico finisce con una serie identica."""
+    if REPEAT_BREAK <= 0 or not isinstance(data, dict):
+        return None
+    n, name = trailing_repeats(data.get("messages"))
+    if n < REPEAT_BREAK:
+        return None
+    log.warning("loop: %d chiamate %s identiche di fila, turno interrotto", n, name)
+    text = (f"⚠️ [ccllrun] Il modello ha ripetuto {n} volte di fila la stessa chiamata "
+            f"`{name}` ottenendo sempre lo stesso risultato: turno interrotto dal proxy "
+            "per evitare un loop. Scrivi come proseguire (es. «continua con un approccio "
+            "diverso»).")
+    return {"id": f"msg_loop_{int(time.time())}", "type": "message", "role": "assistant",
+            "model": str(data.get("model") or "local"),
+            "content": [{"type": "text", "text": text}],
+            "stop_reason": "end_turn", "stop_sequence": None,
+            "usage": {"input_tokens": 0, "output_tokens": 0}}
 
 
 def _result_key(content: Any) -> str:
@@ -307,6 +416,9 @@ def transform_body(body: dict) -> dict:
     folded = fold_system_messages(body)
     if folded:
         stats["system"] = folded
+    collapsed = collapse_repeated_tool_calls(body)
+    if collapsed:
+        stats["collapsed"] = collapsed
     repeated = mark_repeated_tool_calls(body)
     if repeated:
         stats["repeated"] = repeated
@@ -801,6 +913,17 @@ async def handle(request: web.Request) -> web.StreamResponse:
             except ValueError:
                 data = None
             target = pick_upstream(data.get("model") if data else None)
+            loop_msg = repeat_break_message(data)
+            if loop_msg is not None:          # loop: chiudi il turno senza chiamare il modello
+                if not data.get("stream"):
+                    return web.json_response(loop_msg)
+                resp = web.StreamResponse(status=200, headers={
+                    "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache"})
+                await resp.prepare(request)
+                for event in message_sse_events(loop_msg):
+                    await resp.write(event)
+                await resp.write_eof()
+                return resp
             if UPSTREAM_API == "openai":
                 if data is None:
                     return error_response(400, "ccrun proxy: JSON non valido")
