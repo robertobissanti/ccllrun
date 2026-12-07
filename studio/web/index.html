@@ -2490,10 +2490,54 @@ function stopInferStats(finalText) {
 }
 $("#btnStop").onclick = () => { queue.length = 0; aborter?.abort(); };  // ferma il turno e svuota la coda
 
+/* Prompt history (like a shell): Up/Down in the prompt box recall previously sent
+   prompts. Shared by all chats, kept in localStorage.
+   Cronologia dei prompt (come una shell): Su/Giu' nella barra del prompt richiamano
+   i prompt gia' inviati. Comune a tutte le chat, salvata in localStorage. */
+const PROMPT_HIST_KEY = "ccl_prompt_history", PROMPT_HIST_MAX = 200;
+let promptHist = [];
+try { promptHist = JSON.parse(localStorage.getItem(PROMPT_HIST_KEY) || "[]"); } catch {}
+if (!Array.isArray(promptHist)) promptHist = [];
+function rememberPrompt(text) {
+  if (!text || promptHist[promptHist.length - 1] === text) return;   // niente doppioni consecutivi
+  promptHist.push(text);
+  if (promptHist.length > PROMPT_HIST_MAX) promptHist = promptHist.slice(-PROMPT_HIST_MAX);
+  try { localStorage.setItem(PROMPT_HIST_KEY, JSON.stringify(promptHist)); } catch {}
+}
+function attachPromptHistory(ta) {
+  let idx = -1, draft = "", setting = false;     // idx -1 = bozza corrente
+  const show = v => {
+    setting = true; ta.value = v; ta.dispatchEvent(new Event("input")); setting = false;
+    ta.setSelectionRange(v.length, v.length);
+  };
+  ta.addEventListener("input", () => { if (!setting) idx = -1; });   // digitare = nuova bozza
+  ta.addEventListener("keydown", e => {
+    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+    if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+    if (ta.dataset.slashOpen === "1" || !promptHist.length) return;   // il menu / usa le frecce
+    const pos = ta.selectionStart, end = ta.selectionEnd;
+    if (pos !== end) return;
+    if (e.key === "ArrowUp") {
+      if (ta.value.lastIndexOf("\n", pos - 1) !== -1) return;         // non sulla prima riga
+      if (idx === -1) { draft = ta.value; idx = promptHist.length; }
+      if (idx === 0) { e.preventDefault(); return; }
+      idx--; e.preventDefault(); show(promptHist[idx]);
+    } else {
+      if (idx === -1 || ta.value.indexOf("\n", pos) !== -1) return;   // non sull'ultima riga
+      e.preventDefault();
+      if (++idx >= promptHist.length) { idx = -1; show(draft); }
+      else show(promptHist[idx]);
+    }
+  });
+  ta.addEventListener("promptsent", () => { idx = -1; draft = ""; });
+}
+
 function sendMessage(forcedText) {
   const s = cur(); if (!s) return;
   let text = forcedText || $("#inp").value.trim();
   if (!text) return;
+  rememberPrompt(text);
+  for (const ta of [$("#inp"), $("#homeInp")]) ta.dispatchEvent(new Event("promptsent"));
   if (text === "/clear") {            // gestito in locale: nuova sessione Claude Code
     s.claudeSid = null; s.msgs = []; save();
     $("#inp").value = ""; $("#inp").dispatchEvent(new Event("input")); $("#msgs").innerHTML = "";
@@ -3644,6 +3688,7 @@ document.getElementById("dirPickOverlay").addEventListener("mousedown", e => { i
 });
 /* le textarea del prompt crescono con il contenuto (fino al max-height CSS) */
 for (const ta of [$("#inp"), $("#homeInp")]) {
+  attachPromptHistory(ta);
   const fit = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 240) + "px"; };
   ta.addEventListener("input", fit);
   ta.addEventListener("focus", fit);
