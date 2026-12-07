@@ -25,17 +25,50 @@
     --bg: #262624; --panel: #2f2f2d; --panel2: #393937; --border: #44443f;
     --side: #20201e; --logbg: #1c1c1a; --logtx: #b8b6ae;
     --cmd: #8f8ff5;
-    --text: #f0efea; --dim: #9c9a92; --accent: #d97757; --accent2: #e08b6e;
+    --text: #f0efea; --dim: #a9a79f; --accent: #d97757; --accent2: #e08b6e;
     --oncolor: #1f140e; --ok: #3fb96a; --warn: #d9a234; --err: #e05252;
     --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+    --sans: -apple-system, "SF Pro Text", system-ui, sans-serif;
+    /* ---- token derivati (nessuna tinta nuova: solo mix della palette sopra) ----
+       livelli: bg < side < panel (surface) < panel2 (surface-2) < surface-3; inset = campi di input */
+    --surface-3: color-mix(in srgb, var(--panel2) 86%, var(--text));
+    --inset: var(--logbg);
+    /* testo a 4 livelli: text > text-2 > dim (muted, AA) > faint (solo decorativo/disabilitato, non per testo) */
+    --text-2: color-mix(in srgb, var(--text) 82%, var(--bg));
+    --faint: color-mix(in srgb, var(--dim) 55%, var(--bg));
+    /* varianti "per testo" dei colori di stato/accent: AA su bg e panel2 in entrambi i temi */
+    --acc-t: color-mix(in srgb, var(--accent) 60%, var(--text));
+    --ok-t: var(--ok); --warn-t: var(--warn); --err-t: color-mix(in srgb, var(--err) 62%, var(--text));
+    --btn-bg: var(--accent); --btn-bg-h: var(--accent2);
+    --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+    --accent-soft-2: color-mix(in srgb, var(--accent) 24%, transparent);
+    --accent-ring: color-mix(in srgb, var(--accent) 42%, transparent);
+    --border-soft: color-mix(in srgb, var(--border) 55%, transparent);
+    --err-soft: color-mix(in srgb, var(--err) 14%, transparent);
+    --shadow-sm: 0 1px 2px rgba(0,0,0,.18);
+    --shadow-md: 0 8px 30px rgba(0,0,0,.25);
+    --shadow-pop: 0 10px 34px rgba(0,0,0,.34);
+    /* scala spaziale 4/8 e raggi */
+    --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px;
+    --r-sm: 8px; --r-md: 12px; --r-lg: 16px;
+    --read: 48rem;                 /* colonna di lettura della chat */
+    --ease: .14s ease;
   }
   @media (prefers-color-scheme: light) {
     :root {
       --bg: #faf9f5; --panel: #ffffff; --panel2: #f0eee6; --border: #ddd9cb;
       --side: #f0eee6; --logbg: #ffffff; --logtx: #55524a;
       --cmd: #5b5bd6;
-      --text: #3d3a33; --dim: #8a857a; --accent: #c96442; --accent2: #b55736;
+      --text: #3d3a33; --dim: #6b665c; --accent: #c96442; --accent2: #b55736;
       --oncolor: #ffffff; --ok: #2e8f52; --warn: #a87b16; --err: #c23d3d;
+      --inset: var(--bg);
+      --ok-t: color-mix(in srgb, var(--ok) 70%, var(--text));
+      --warn-t: color-mix(in srgb, var(--warn) 60%, var(--text));
+      --err-t: color-mix(in srgb, var(--err) 85%, var(--text));
+      --btn-bg: var(--accent2); --btn-bg-h: color-mix(in srgb, var(--accent2) 82%, var(--text));
+      --shadow-sm: 0 1px 2px rgba(0,0,0,.06);
+      --shadow-md: 0 8px 30px rgba(0,0,0,.08);
+      --shadow-pop: 0 10px 30px rgba(0,0,0,.14);
     }
     #box { box-shadow: 0 8px 30px rgba(0,0,0,.08); }
   }
@@ -245,7 +278,7 @@
   #helloSub { color: var(--dim); margin-bottom: 26px; font-size: 13.5px; }
   #box { width: min(720px, 92%); background: var(--panel); border: 1px solid var(--border); border-radius: 16px;
          padding: 14px 16px 12px; box-shadow: 0 8px 30px rgba(0,0,0,.25); }
-  #box:focus-within { border-color: #5a5a54; }
+  
   #homeInp { width: 100%; background: none; border: none; color: var(--text); font: 15px inherit;
              outline: none; resize: none; height: 56px; }
   #homeInp::placeholder { color: var(--dim); }
@@ -282,7 +315,7 @@
   .msg { margin: 10px 0; display: flex; }
   .msg .bub { max-width: 78%; padding: 10px 14px; border-radius: 14px; white-space: pre-wrap; word-break: break-word; }
   .msg.user { justify-content: flex-end; }
-  .msg.user .bub { background: var(--accent); color: #1f140e; border-bottom-right-radius: 4px; }
+  .msg.user .bub { background: var(--accent); color: var(--oncolor); border-bottom-right-radius: 4px; }
   .msg.bot .bub { background: var(--panel); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
   .msg .think { color: var(--dim); font-size: 12px; border-left: 2px solid var(--border); padding-left: 10px;
                 margin-bottom: 8px; white-space: pre-wrap; }
@@ -486,8 +519,6 @@
   .detailMeta { display: flex; gap: 9px; flex-wrap: wrap; color: var(--dim); font-size: 12px; }
   .pill { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--border);
           border-radius: 8px; padding: 3px 8px; color: var(--text); background: var(--panel2); font: 12px var(--mono); }
-  .pill.fmt { color: #fff; background: #407bff; border-color: #407bff; }
-  .pill.mlx { color: #202124; background: linear-gradient(#d7dce3, #9da6b3); border-color: #b7bec8; }
   .downloadPanel, .readmePanel, .morePanel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
   .panelHead { padding: 12px 14px; border-bottom: 1px solid var(--border); font-weight: 700; }
   .downloadOption { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 12px;
@@ -499,9 +530,6 @@
   .readmeBody { padding: 16px 20px; max-height: 460px; overflow: auto; }
   .readmeBody h1, .readmeBody h2, .readmeBody h3 { margin: 12px 0 8px; }
   .readmeBody p { margin: 8px 0; }
-  .readmeBody a, .body.md a, .wprevMd a { color: #6fb7ff; text-decoration-color: color-mix(in srgb, #6fb7ff 70%, transparent);
-                                           text-underline-offset: 2px; }
-  .readmeBody a:hover, .body.md a:hover, .wprevMd a:hover { color: #9fd0ff; }
   .moreRow { display: flex; align-items: center; gap: 10px; padding: 9px 14px; border-top: 1px solid var(--border); cursor: pointer; }
   .moreRow:hover { background: var(--panel2); }
   .moreRow .nm { flex: 1; font-weight: 600; }
@@ -514,6 +542,7 @@
   .lanBox .lanDetail { color: var(--dim); font: 12px var(--mono); }
   .lanBox .warn { color: var(--warn); font-size: 12px; flex-basis: 100%; }
   .dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+  .dot.off { background: transparent; border: 1.5px solid var(--dim); }
   .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.err { background: var(--err); }
   .srv { display: flex; align-items: baseline; justify-content: space-between; margin-top: 8px; }
   .srv b { font-family: var(--mono); font-weight: 500; font-size: 12px; }
@@ -666,6 +695,224 @@
   .aboutMeta a:hover { color: var(--accent); }
   .aboutSub { margin-top: 18px; color: var(--dim); font-size: 12.5px; line-height: 1.55; }
   .aboutSub a { color: var(--dim); }
+
+  /* =====================================================================
+     DESIGN SYSTEM v2 — livelli di superficie, testo a 4 livelli, focus
+     coerente, scrollbar sottili, colonna di lettura, rail responsive.
+     Sovrascrive le regole sopra; usa solo i token di :root.
+     ===================================================================== */
+  body { font-family: var(--sans); -webkit-font-smoothing: antialiased; }
+  ::selection { background: var(--accent-soft-2); }
+  .sub, .hint { color: var(--dim); }
+  h1 { font-size: 20px; font-weight: 650; letter-spacing: -.01em; margin-bottom: var(--s1); }
+  .sub { margin-bottom: var(--s5); max-width: 68ch; }
+
+  /* scrollbar sottili e discrete */
+  * { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 10px; border: 2px solid transparent; background-clip: content-box; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--dim); background-clip: content-box; border: 2px solid transparent; }
+
+  /* focus visibile e uniforme (solo da tastiera) */
+  :focus { outline: none; }
+  :is(button, a, [tabindex], summary, .nav, .citem, .ritem):focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px; }
+  :is(input:not([type=checkbox]):not([type=range]), select, textarea):focus-visible,
+  :is(input, select, textarea):focus {
+    border-color: var(--accent) !important; box-shadow: 0 0 0 3px var(--accent-ring); }
+  .cbox textarea:focus, #homeInp:focus, .cbox textarea:focus-visible, #homeInp:focus-visible { box-shadow: none; }
+  input[type=range]:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
+  input[type=checkbox]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .sw input:focus-visible + .tk { box-shadow: 0 0 0 3px var(--accent-ring); border-color: var(--accent); }
+
+  /* pulsanti: un solo primario per vista, il resto neutro */
+  button { border-radius: var(--r-sm); padding: var(--s2) var(--s4); background: var(--panel2);
+           transition: background var(--ease), border-color var(--ease), color var(--ease); }
+  button:where(:hover:not(:disabled)) { background: var(--surface-3); }
+  button.primary { background: var(--btn-bg); border-color: var(--btn-bg); color: var(--oncolor); }
+  button.primary:hover:not(:disabled) { background: var(--btn-bg-h); border-color: var(--btn-bg-h); }
+  button:active:not(:disabled) { transform: translateY(.5px); }
+  input[type=search], input[type=text], input[type=number], select, textarea { transition: border-color var(--ease), box-shadow var(--ease); }
+  .skillTop input, .researchTop input, .modelTop input, #recentSearch, .frow input[type=text], .frow input[type=number],
+  .frow select, .mcpRow input[type=text], .mcpHead input[type=text], .dpBar input, .mcpHead select {
+    background: var(--inset); border-radius: var(--r-sm); }
+  input::placeholder, textarea::placeholder { color: var(--dim); opacity: .8; }
+  ::placeholder { color: var(--dim); }
+
+  /* sidebar compatta */
+  #side { width: 240px; padding: var(--s3) var(--s2) var(--s2); }
+  #side .sect { color: var(--dim); font-size: 11px; font-weight: 600; letter-spacing: .08em; padding: var(--s3) var(--s3) var(--s1); }
+  #btnNew { background: var(--accent-soft); border-color: transparent; color: var(--text); font-weight: 600; border-radius: var(--r-sm); }
+  #btnNew:hover:not(:disabled) { background: var(--accent-soft-2); border-color: transparent; }
+  #btnNew, .citem { min-height: 36px; border-radius: var(--r-sm); padding: var(--s2) var(--s3); }
+  .nav { padding: var(--s2) var(--s3); border-radius: var(--r-sm); transition: background var(--ease), color var(--ease); }
+  .nav:hover, .citem:hover { background: var(--panel2); color: var(--text); }
+  .nav.on, .citem.on { background: var(--accent-soft); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
+  .nav.on .uiIcon { color: var(--accent); opacity: 1; }
+  .citem .x { visibility: hidden; border-radius: 6px; }
+  .citem:hover .x, .citem:focus-within .x, .citem:focus-visible .x { visibility: visible; }
+  #side .foot { color: var(--dim); }
+
+  /* superfici */
+  .card, .skillCard, .sourceCard, .modelItem, .fileItem, .downloadItem, .detailHero, .lanBox, .downloadPanel, .readmePanel, .morePanel {
+    background: var(--panel); border-color: var(--border); border-radius: var(--r-md); box-shadow: var(--shadow-sm); }
+  .modelItem:hover, .modelItem.on { border-color: var(--accent); background: color-mix(in srgb, var(--panel) 92%, var(--accent)); }
+  .badge { color: var(--dim); background: var(--panel2); border-color: var(--border); font-weight: 500; }
+  .badge.up { color: var(--ok-t); background: color-mix(in srgb, var(--ok) 12%, transparent); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+  .badge.down { color: var(--dim); border-color: var(--border); }
+  .pill.fmt { color: var(--acc-t); background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+  .pill.mlx { color: var(--text-2); background: var(--surface-3); border-color: var(--border); }
+  .readmeBody a, .body.md a, .wprevMd a { color: var(--acc-t); text-decoration-color: color-mix(in srgb, var(--acc-t) 55%, transparent); text-underline-offset: 2px; }
+  .readmeBody a:hover, .body.md a:hover, .wprevMd a:hover { color: var(--accent); }
+  .chip { border-radius: 999px; background: var(--panel2); }
+  .chip.add:hover { background: var(--surface-3); }
+  .card .hint { color: var(--warn-t); }
+  .downloadItem .warn { color: var(--warn-t); }
+  .lanBox .warn { color: var(--warn-t); }
+  .emptyState { color: var(--dim); font-size: 13px; padding: var(--s5) var(--s4); text-align: center;
+                border: 1px dashed var(--border); border-radius: var(--r-md); line-height: 1.5; }
+  #msgs:empty::before { content: "Scrivi un messaggio per iniziare la conversazione."; display: block; margin: var(--s6) auto;
+                        color: var(--dim); text-align: center; font-size: 13px; }
+  .loadingLine { display: flex; align-items: center; gap: var(--s2); color: var(--dim); font-size: 13px; padding: var(--s4) 2px; }
+  #cfgForm:empty::before { content: "…"; color: var(--dim); }
+
+  /* home e composer */
+  #box { border-radius: var(--r-lg); box-shadow: var(--shadow-md); transition: border-color var(--ease), box-shadow var(--ease); }
+  #box:focus-within, .cbox:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
+  #helloSub { color: var(--dim); }
+  .ritem { border-radius: var(--r-md); transition: background var(--ease); }
+  .ritem:hover { background: var(--panel); border-color: var(--border); }
+  #msgs, #composer { max-width: calc(var(--read) + 48px); }
+  #msgs { padding: var(--s5) var(--s5) var(--s4); }
+  #chatHead { padding: var(--s3) var(--s5); }
+  .msg { margin: var(--s3) 0; }
+  .msg.user .bub { max-width: 85%; background: var(--btn-bg); color: var(--oncolor); border-radius: var(--r-lg) var(--r-lg) 4px var(--r-lg); }
+  .msg.bot .bub { max-width: 100%; background: transparent; border: none; padding: var(--s1) 0; border-radius: 0; line-height: 1.6; }
+  .msg.bot { width: 100%; }
+  .msg .think, .liveThink, details.thinkBlock { color: var(--dim); }
+  .cbox { border-radius: var(--r-lg); background: var(--panel); padding: var(--s2) var(--s2) var(--s2) var(--s4); box-shadow: var(--shadow-sm); }
+  #homeInp { min-height: 56px; max-height: 240px; line-height: 1.5; }
+  .cbox textarea { min-height: 52px; max-height: 240px; line-height: 1.5; padding: var(--s2) 0; }
+  button.icon { border-radius: 10px; border-width: 1px; border-color: var(--border); color: var(--text-2); }
+  button.icon:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+  #btnSend, #homeSend { background: var(--btn-bg); border-color: var(--btn-bg); color: var(--oncolor); }
+  #btnSend:hover:not(:disabled), #homeSend:hover:not(:disabled) { background: var(--btn-bg-h); border-color: var(--btn-bg-h); color: var(--oncolor); }
+  .composerBar { gap: var(--s2); }
+  .permChip, .launchBtn { border-radius: 999px; transition: border-color var(--ease), color var(--ease), background var(--ease); }
+  .permChip:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
+  .permCard { border-color: color-mix(in srgb, var(--warn) 60%, var(--border)); }
+  .slashMenu, #wpMenu, .modal { box-shadow: var(--shadow-pop); }
+  .slashItem.sel, .slashItem:hover { background: var(--accent-soft); }
+  #stats { color: var(--dim); }
+  .actions { transition: opacity var(--ease); }
+  .msg:focus-within .actions { opacity: 1; }
+  .wpTab.on { background: var(--accent-soft); }
+  .wpMenuItem:hover { background: var(--panel2); }
+
+  /* stato stack: pill con icona + etichetta (mai solo colore) */
+  .cards { gap: var(--s3); }
+  .card { padding: var(--s4); }
+  .svcCard .svcHead { display: flex; align-items: center; gap: var(--s2); }
+  .svcCard .svcName { font-weight: 600; font-size: 14px; }
+  .svcCard .svcRole { color: var(--dim); font-size: 12px; margin-top: 2px; }
+  .svcPill { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px;
+             font-size: 11.5px; font-weight: 600; border: 1px solid var(--border); color: var(--dim); background: var(--panel2); white-space: nowrap; }
+  .svcPill .dot { width: 8px; height: 8px; }
+  .svcPill.ready { color: var(--ok-t); border-color: color-mix(in srgb, var(--ok) 45%, transparent); background: color-mix(in srgb, var(--ok) 12%, transparent); }
+  .svcPill.starting { color: var(--warn-t); border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: color-mix(in srgb, var(--warn) 12%, transparent); }
+  .svcPill.error { color: var(--err-t); border-color: color-mix(in srgb, var(--err) 50%, transparent); background: var(--err-soft); }
+  .svcPill.off, .svcPill.disabled { color: var(--dim); }
+  .svcPill .dot.off { background: transparent; border: 1.5px solid var(--dim); }
+  .dot.starting { background: var(--warn); animation: wtaskPulse 1.1s ease-in-out infinite; }
+  .svcCard .svcMeta { display: grid; grid-template-columns: auto 1fr; gap: 2px var(--s3); margin-top: var(--s3); font-size: 12px; }
+  .svcCard .svcMeta dt { color: var(--dim); }
+  .svcCard .svcMeta dd { margin: 0; font-family: var(--mono); color: var(--text-2); word-break: break-all; text-align: right; }
+  .svcCard .svcErr { color: var(--err-t); font-size: 12px; margin-top: var(--s2); font-family: var(--mono); word-break: break-word; }
+  .svcCard.off { box-shadow: none; }
+  #startMsg { color: var(--dim); max-width: 60ch; min-width: 0; overflow-wrap: anywhere; }
+  .page > .pad { min-width: 0; }
+  .dot.ok, .dot.warn, .dot.err { flex-shrink: 0; }
+  .card h3 .dot { margin-top: 1px; }
+
+  /* Impostazioni: gruppi come schede, aiuto inline, azioni sticky */
+  .cfgBlockTitle { color: var(--dim); font-weight: 600; letter-spacing: .08em; margin: var(--s5) 0 var(--s2); }
+  .cfgLangRow { margin: var(--s1) 0 var(--s2); }
+  .cfgLangRow label { color: var(--dim); font-weight: 600; }
+  .cfgGroup { margin-top: var(--s5); }
+  .cfgGroup > .fsect { margin: 0 0 var(--s2); border: none; padding: 0 2px; color: var(--text-2); font-size: 12px; font-weight: 650; letter-spacing: .08em; }
+  .cfgCard { background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--s1) var(--s4); box-shadow: var(--shadow-sm); }
+  .cfgCard .frow + .frow { border-top: 1px solid var(--border-soft); }
+  .cfgCard .frow.gapBefore { margin-top: 0; border-top: 1px solid var(--border); }
+  .frow { grid-template-columns: minmax(200px, 1fr) minmax(220px, 380px); column-gap: var(--s5); row-gap: var(--s1); padding: var(--s3) 0; align-items: start; }
+  .frow .flab { min-width: 0; display: flex; flex-direction: column; gap: 2px; padding-top: 6px; }
+  .frow .fl { font-size: 14px; font-weight: 600; color: var(--text); display: block; }
+  .frow .fhelp { font-size: 12px; line-height: 1.45; color: var(--dim); max-width: 56ch; }
+  .frow > .selectCtl, .frow > .numCtl, .frow > .rangeCtl, .frow > .pathCtl, .frow > label.sw, .frow > input[type=text] { align-self: center; }
+  .frow .rangeCtl { grid-template-columns: minmax(120px, 1fr) auto; }
+  .frow .rv, .unitHint { font-variant-numeric: tabular-nums; }
+  .frow .unitHint { color: var(--dim); font-size: 12px; }
+  .frow.invalid input, .frow.invalid select { border-color: var(--err) !important; }
+  .frow.invalid .fl::before { content: "⚠ "; color: var(--err-t); }
+  .frow .ferr { color: var(--err-t); font: 12px/1.4 var(--sans); grid-column: 1 / -1; margin-top: 0; background: var(--err-soft);
+                border-radius: var(--r-sm); padding: var(--s1) var(--s2); }
+  .cfgAcc { border-top: none; margin-top: var(--s5); padding-top: 0; }
+  .cfgAcc > summary { padding: var(--s3) var(--s3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--panel);
+                      font-size: 14px; font-weight: 600; display: flex; width: 100%; }
+  .cfgAcc > summary:hover { background: var(--panel2); }
+  .cfgAcc > summary::before { font-size: 18px; width: 14px; text-align: center; }
+  .cfgAcc[open] > summary { margin-bottom: var(--s1); }
+  .cfgAcc > summary .accHint { margin-left: auto; color: var(--dim); font-size: 12px; font-weight: 400; }
+  .cfgActions { position: sticky; bottom: 0; z-index: 10; display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap;
+                margin: var(--s5) calc(var(--s5) * -1) 0; padding: var(--s3) var(--s5);
+                background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(8px);
+                border-top: 1px solid var(--border); }
+  .cfgActions .dirtyPill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--warn-t);
+                           background: color-mix(in srgb, var(--warn) 12%, transparent); border-radius: 999px; padding: 2px 10px; }
+  .cfgActions .dirtyPill[hidden] { display: none; }
+  .cfgActions .dirtyPill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--warn); }
+  #cfgMsg, #mcpMsg { margin-left: 0; color: var(--dim); }
+  .sw .tk { transition: background var(--ease), border-color var(--ease); }
+  .sw .tk::before { transition: transform var(--ease), background var(--ease); }
+  #cfgText, #mcpText { background: var(--inset); }
+  #logBox { border-radius: var(--r-md); }
+  .mcpRow > .fl { color: var(--dim); }
+  #mcpForm .card { box-shadow: var(--shadow-sm); }
+
+  /* dialoghi */
+  #modalOverlay, #dirPickOverlay { backdrop-filter: blur(2px); }
+  .modal { border-radius: var(--r-lg); padding: var(--s5); }
+  .modal h3 { font-size: 16px; }
+
+  /* schermi stretti (~800px): sidebar a rail di sole icone, pannello destro ridotto */
+  @media (max-width: 900px) {
+    #side { width: 56px; padding: var(--s3) var(--s1); align-items: center; }
+    #side .sect, #side .foot, #chatList, #logo .appName { display: none; }
+    #logo { padding: var(--s1) 0 var(--s3); justify-content: center; }
+    #btnNew { width: 40px; margin: 0 0 var(--s3); padding: 0; font-size: 0; min-height: 40px; text-align: center; }
+    #btnNew::before { content: "+"; font-size: 20px; line-height: 40px; }
+    .nav { font-size: 0; justify-content: center; padding: var(--s3); width: 40px; gap: 0; }
+    .nav .uiIcon { width: 18px; height: 18px; }
+    .nav.on { box-shadow: inset 2px 0 0 var(--accent); }
+    #workpanel { width: min(var(--wp-w, 320px), 40vw); }
+    .pad { padding: var(--s4) var(--s4); }
+    #chatHead { padding: var(--s2) var(--s4); }
+    #msgs { padding: var(--s4); }
+    #composer { padding: var(--s2) var(--s4) var(--s4); }
+    .cfgActions { margin-left: calc(var(--s4) * -1); margin-right: calc(var(--s4) * -1); padding-left: var(--s4); padding-right: var(--s4); }
+  }
+  @media (max-width: 760px) {
+    .frow { grid-template-columns: 1fr; }
+    .frow > :not(.flab) { grid-column: 1; }
+    .frow .flab { padding-top: 0; }
+  }
+
+  /* movimento ridotto */
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important;
+                             transition-duration: .01ms !important; scroll-behavior: auto !important; }
+    .dodecaSpinner { animation: none !important; }
+  }
 </style>
 </head>
 <body>
@@ -779,7 +1026,7 @@
   <!-- ============ STATO ============ -->
   <div class="page" id="statusPage"><div class="pad">
     <h1>Stato</h1>
-    <div class="sub">Stack locale: llama-server (big + small) e proxy Anthropic→OpenAI per Claude Code.</div>
+    <div class="sub">Stack locale: LLM grande e LLM piccolo (llama-server / MLX), proxy Anthropic→OpenAI per Claude Code ed eventuale slot embedding.</div>
     <div class="row">
       <button class="primary" id="btnToggle">▶ Avvia server</button>
       <button id="btnRestart" title="Ferma e riavvia tutto lo stack"><svg class="uiIcon" viewBox="0 0 24 24"><path d="M20 6v5h-5"/><path d="M20 11a8 8 0 1 0-2.3 5.7"/></svg> Riavvia</button>
@@ -792,10 +1039,10 @@
       <button id="btnLanRelaunch" style="display:none" title="Riavvia solo Studio: i modelli restano attivi">↻ Riavvia Studio</button>
       <span class="warn" id="lanWarn" style="display:none">Chiunque sulla rete locale puo usare chat e agent. Attivalo solo su reti fidate e riavvia Studio per applicare.</span>
     </div>
-    <div class="cards" id="srvCards"></div>
+    <div class="cards" id="srvCards" aria-live="polite"><div class="loadingLine"><span class="spinner"></span>Caricamento stato…</div></div>
     <h1 style="margin-top:28px">Setup doctor</h1>
     <div class="sub">Verifica dei requisiti, con il rimedio quando manca qualcosa.</div>
-    <div class="cards" id="docCards"></div>
+    <div class="cards" id="docCards"><div class="loadingLine"><span class="spinner"></span>Verifica requisiti…</div></div>
   </div></div>
 
   <!-- ============ MODELLI ============ -->
@@ -857,10 +1104,11 @@
     <div class="sub">~/.ccllrun/config.json — dopo il salvataggio riavvia i server per applicare (Ferma → Avvia).</div>
     <div id="cfgForm"></div>
     <textarea id="cfgText" spellcheck="false" style="display:none"></textarea>
-    <div class="row">
+    <div class="cfgActions">
       <button class="primary" id="btnCfgSave">Salva</button>
       <button id="btnCfgReload">Ricarica</button>
-      <span id="cfgMsg"></span>
+      <span class="dirtyPill" id="cfgDirty" hidden>Modifiche non salvate</span>
+      <span id="cfgMsg" role="status" aria-live="polite"></span>
     </div>
   </div></div>
 
@@ -1048,7 +1296,7 @@ function renderModels() {
       <div class="name">${esc(m.id)}</div>
       <div class="meta">${esc((m.format || "").toUpperCase())} · ${Number(m.downloads || 0).toLocaleString()} download · ${Number(m.likes || 0).toLocaleString()} like</div>
       <div class="meta">${esc((m.tags || []).slice(0, 5).join(" · "))}</div>
-    </div>`).join("") || `<div class="sub">Nessun repository.</div>`;
+    </div>`).join("") || `<div class="emptyState">Nessun repository.</div>`;
   $("#modelList").querySelectorAll(".modelItem").forEach(el => el.onclick = () => loadModelFiles(el.dataset.repo));
 }
 
@@ -1116,7 +1364,7 @@ function renderModelFiles() {
           <span class="name">${esc(o.label)}</span>
           <span class="size">${fmtBytes(o.size)}</span>
           <button class="primary" data-opt="${i}">${o.downloaded ? "Riscarica" : "Download"}</button>
-        </div>`).join("") || `<div class="sub" style="padding:14px">Nessuna opzione per i formati selezionati.</div>`}</div>
+        </div>`).join("") || `<div class="emptyState" style="margin:14px">Nessuna opzione per i formati selezionati.</div>`}</div>
     </div>
     <div class="readmePanel"><div class="panelHead">README</div><div class="readmeBody md">${renderReadme(selectedInfo?.readme || "")}</div></div>
     <div class="morePanel"><div class="panelHead">More from ${esc(selectedModel.split("/")[0] || "")}</div>
@@ -1159,7 +1407,7 @@ function renderDownloads(items) {
       ${d.status === "done" && isGguf ? `<div class="row"><button data-apply-path="gguf|big|${esc(d.path)}">Usa come GGUF big</button><button data-apply-path="gguf|small|${esc(d.path)}">Usa come GGUF small</button></div>` : ""}
       ${d.status === "done" && isMlx ? `<div class="warn">MLX usa la cartella del modello, non il singolo file. Richiede backend mlx-lm.</div><div class="row"><button data-apply-path="mlx|big|${esc(d.path)}">Usa come MLX big</button><button data-apply-path="mlx|small|${esc(d.path)}">Usa come MLX small</button></div>` : ""}
     </div>`;
-  }).join("") || `<div class="sub">Nessun download.</div>`;
+  }).join("") || `<div class="emptyState">Nessun download.</div>`;
   $("#downloadList").querySelectorAll("button[data-apply-path]").forEach(btn => {
     btn.onclick = () => {
       const [format, role, path] = btn.dataset.applyPath.split("|");
@@ -1242,7 +1490,7 @@ function renderResearch() {
         <button data-fetch="${i}">${r.loading ? "lettura…" : r.text ? "Rileggi" : "Leggi fonte"}</button>
         <button class="primary" data-attach="${i}">Allega alla chat</button>
       </div>
-    </div>`).join("") || `<div class="sub">Nessuna fonte.</div>`;
+    </div>`).join("") || `<div class="emptyState">Nessuna fonte.</div>`;
   $("#sourceGrid").querySelectorAll("button[data-fetch]").forEach(btn =>
     btn.onclick = () => fetchSource(+btn.dataset.fetch));
   $("#sourceGrid").querySelectorAll("button[data-attach]").forEach(btn =>
@@ -1301,7 +1549,7 @@ function renderSkills() {
       <div class="path">${esc(it.path || "")}</div>
       ${it.excerpt ? `<details><summary>Anteprima</summary><pre>${esc(it.excerpt)}</pre></details>` : ""}
       <div class="row"><button class="primary" data-skill="${i}">Usa in chat</button></div>
-    </div>`).join("") || `<div class="sub">Nessuna skill trovata.</div>`;
+    </div>`).join("") || `<div class="emptyState">Nessuna skill trovata.</div>`;
   $("#skillGrid").querySelectorAll("button[data-skill]").forEach(btn =>
     btn.onclick = () => useSkill(items[+btn.dataset.skill]));
 }
@@ -1450,7 +1698,7 @@ $("#homeAddDir").onclick = async () => {
 };
 $("#homeSend").onclick = startChat;
 $("#homeInp").addEventListener("keydown", e => {
-  if (e.key === "Enter" && !e.shiftKey && e.target.dataset.slashOpen !== "1") { e.preventDefault(); startChat(); }
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.target.dataset.slashOpen !== "1") { e.preventDefault(); startChat(); }
 });
 
 function startChat() {
@@ -1459,7 +1707,7 @@ function startChat() {
   const s = { id: Date.now().toString(36), title: text ? text.slice(0, 42) : base(homeDirs[0] || "chat"),
               dirs: [...homeDirs], msgs: [], ts: Date.now() };
   sessions.unshift(s); save();
-  $("#homeInp").value = ""; homeDirs = []; renderHomeDirs();
+  $("#homeInp").value = ""; $("#homeInp").dispatchEvent(new Event("input")); homeDirs = []; renderHomeDirs();
   openChat(s.id);
   if (text) sendMessage(text);
 }
@@ -1478,7 +1726,7 @@ function renderRecents() {
         ${s.dirs.length ? `<div class="path">${esc(s.dirs.join("  ·  "))}</div>` : ""}</span>
       ${s.pinned ? `<span class="pin" title="Fissata">●</span>` : ""}
       <span class="when">${ago(s.ts)}</span>
-    </div>`).join("") || `<div class="sub">${q ? "Nessuna chat trovata." : "Nessuna chat ancora — inizia qui sopra."}</div>`;
+    </div>`).join("") || `<div class="emptyState">${q ? "Nessuna chat trovata." : "Nessuna chat ancora — scrivi qui sopra per iniziare."}</div>`;
   $("#recentList").querySelectorAll(".ritem").forEach(r => r.onclick = () => openChat(r.dataset.id));
 }
 $("#recentSearch").oninput = renderRecents;
@@ -1536,7 +1784,7 @@ function openChat(id) {
   if (activeTurn && activeTurn.sid === id) $("#msgs").appendChild(activeTurn.div);
   rebuildWork(s); renderWork(s); applyWorkVisibility();
   refreshTall();
-  $("#msgs").scrollTop = $("#msgs").scrollHeight;
+  followBottom(true);
   $("#inp").focus();
 }
 
@@ -1548,10 +1796,13 @@ function renderChatDirs() {
   $("#btnLaunch").style.display = s.dirs.length ? "" : "none";
 }
 /* modalità permessi per chat: in headless niente prompt interattivo, quindi la
-   scelta va fatta QUI; vale dal turno successivo (anche per i --resume) */
+   scelta va fatta QUI. Claude Code la riceve dal turno successivo; nel turno in
+   corso Studio applica "tutto consentito" da sé, approvando le card in attesa. */
 $("#permSel").onchange = () => {
   const s = cur(); if (!s) return;
   s.permMode = $("#permSel").value; save();
+  if (s.permMode === "bypassPermissions")
+    document.querySelectorAll('#msgs .permCard .pr button[data-a="once"]').forEach(b => b.click());
   $("#stats").textContent = s.permMode === "bypassPermissions"
     ? "permessi: tutto consentito — Claude può eseguire qualsiasi comando in questa chat"
     : "permessi aggiornati per i prossimi turni";
@@ -1763,6 +2014,21 @@ function renderInto(content, m) {
 }
 
 /* mostra la copia flottante solo sui blocchi più alti dell'area visibile */
+/* Auto-scroll only while the user is already at the bottom: scrolling up during
+   inference must not be undone by the next streamed event.
+   Segue il fondo solo se l'utente e' gia' in fondo: scorrere in su durante
+   l'inferenza non deve essere annullato dal prossimo evento in streaming. */
+let msgsPinned = true;
+$("#msgs").addEventListener("scroll", () => {
+  const b = $("#msgs");
+  msgsPinned = b.scrollTop + b.clientHeight >= b.scrollHeight - 40;
+}, { passive: true });
+function followBottom(force) {
+  const b = $("#msgs");
+  if (force) msgsPinned = true;
+  if (msgsPinned) b.scrollTop = b.scrollHeight;
+}
+
 function refreshTall() {
   const limit = Math.max(300, $("#msgs").clientHeight * 0.7);
   document.querySelectorAll("#msgs .msg").forEach(m => {
@@ -2230,19 +2496,19 @@ function sendMessage(forcedText) {
   if (!text) return;
   if (text === "/clear") {            // gestito in locale: nuova sessione Claude Code
     s.claudeSid = null; s.msgs = []; save();
-    $("#inp").value = ""; $("#msgs").innerHTML = "";
+    $("#inp").value = ""; $("#inp").dispatchEvent(new Event("input")); $("#msgs").innerHTML = "";
     $("#stats").textContent = "conversazione azzerata — la prossima richiesta parte da zero";
     return;
   }
   if (!lastStatus?.servers?.proxy?.up) { alert("Lo stack è fermo: avvialo da Sistema → Stato (la chat è Claude Code sul modello locale)."); return; }
-  if (!forcedText) $("#inp").value = "";
+  if (!forcedText) { $("#inp").value = ""; $("#inp").dispatchEvent(new Event("input")); }
   const displayText = text;
   if (s.planMode) {
     text = `PLAN MODE: crea o aggiorna un piano Markdown nel workspace, senza implementare modifiche al codice e senza eseguire azioni distruttive. Scrivi un file plan.md o <topic>-plan.md se il progetto ne beneficia. Includi obiettivo, assunzioni, deliverable, milestone, task, rischi, validazione e prossime azioni.\n\nRichiesta utente:\n${text}`;
   }
   addMsg("user").textContent = displayText;
   s.msgs.push({ role: "user", content: displayText }); s.ts = Date.now(); save();
-  $("#msgs").scrollTop = $("#msgs").scrollHeight;
+  followBottom(true);
   queue.push({ s, text });          // la coda ricorda a quale chat appartiene il messaggio
   if (!streaming) processQueue();
 }
@@ -2265,7 +2531,7 @@ let activeTurn = null;
 /* Card di approvazione: il permtool MCP tiene il turno in attesa finché
    l'utente non risponde qui. "Consenti sempre" salva la regola (es. Bash(gcc:*))
    in .claude/settings.local.json del progetto: le prossime volte non chiede. */
-function showPermCard(p, content, here) {
+function showPermCard(p, content, here, autoAllow) {
   const det = p.tool_name === "Bash" ? (p.input?.command || "")
             : JSON.stringify(p.input || {}, null, 1).slice(0, 400);
   const card = document.createElement("div");
@@ -2292,7 +2558,9 @@ function showPermCard(p, content, here) {
       : "✓ consentito"}</span>`;
   });
   content.appendChild(card);
-  if (here()) { refreshTall(); $("#msgs").scrollTop = $("#msgs").scrollHeight; }
+  if (here()) { refreshTall(); followBottom(); }
+  // "tutto consentito" scelto a turno avviato: approva senza chiedere
+  if (autoAllow && autoAllow()) card.querySelector('button[data-a="once"]').click();
 }
 
 async function runTurn(s, text) {
@@ -2352,7 +2620,7 @@ async function runTurn(s, text) {
         if (seenPerm.has(p.id)) continue;
         seenPerm.add(p.id);
         p._token = permToken;         // la reply deve riesibire il token
-        showPermCard(p, content, here);
+        showPermCard(p, content, here, () => s.permMode === "bypassPermissions");
       }
     } catch {}
   }, 1200);
@@ -2423,7 +2691,7 @@ async function runTurn(s, text) {
         } else if (ev.type === "studio_error") {
           throw new Error(ev.error);
         }
-        if (here()) { refreshTall(); $("#msgs").scrollTop = $("#msgs").scrollHeight; }
+        if (here()) { refreshTall(); followBottom(); }
       }
     }
     if (!answer && !transcript.length) {
@@ -2455,35 +2723,66 @@ async function runTurn(s, text) {
 }
 $("#btnSend").onclick = () => sendMessage();
 $("#inp").addEventListener("keydown", e => {
-  if (e.key === "Enter" && !e.shiftKey && e.target.dataset.slashOpen !== "1") { e.preventDefault(); sendMessage(); }
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.target.dataset.slashOpen !== "1") { e.preventDefault(); sendMessage(); }
 });
 
 /* ============ STATO ============ */
+/* stato di un servizio: pronto / in avvio / fermo / errore / non attivo.
+   Sempre icona + etichetta, mai solo colore. */
+const SVC_STATES = {
+  ready:    { label: "attivo",     dot: "ok" },
+  starting: { label: "avvio…",     dot: "starting" },
+  off:      { label: "fermo",      dot: "off" },
+  error:    { label: "errore",     dot: "err" },
+  disabled: { label: "non attivo", dot: "off" },
+};
+function svcState(sv, disabled) {
+  const a = lastStatus?.studio?.action || {};
+  if (disabled) return { st: "disabled" };
+  if (sv.up) return { st: "ready" };
+  if (a.running && a.kind !== "stop") return { st: "starting" };
+  const last = (a.output || "").trim().split("\n").pop() || "";
+  if (!a.running && a.ok === false && a.kind !== "stop") return { st: "error", msg: last || "avvio non riuscito: apri i Log" };
+  return { st: "off" };
+}
+function svcCard({ name, role, sv, rows, off, offText }) {
+  const { st, msg } = svcState(sv, off);
+  const m = SVC_STATES[st];
+  const meta = st === "disabled" ? "" : rows.filter(r => r[1] !== undefined && r[1] !== null && r[1] !== "" && r[1] !== "—")
+    .map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(String(v))}</dd>`).join("");
+  return `<div class="card svcCard ${st === "ready" ? "" : "off"}" data-state="${st}">
+    <div class="svcHead"><div><div class="svcName">${esc(name)}</div><div class="svcRole">${esc(role)}</div></div>
+      <span class="svcPill ${st}" ${msg ? `title="${esc(msg)}"` : ""}><span class="dot ${m.dot}"></span>${m.label}</span></div>
+    ${st === "disabled" ? `<div class="svcErr" style="color:var(--dim);font-family:var(--sans)">${esc(offText || "")}</div>` : `<dl class="svcMeta">${meta}</dl>`}
+    ${st === "error" ? `<div class="svcErr">Ultimo avvio non riuscito: vedi il messaggio sopra e i Log.</div>` : ""}</div>`;
+}
+
 let lastStatus = null;
 async function refreshStatus() {
   try { lastStatus = await (await fetch("/api/status")).json(); } catch (e) { return; }
   const { servers: s, doctor, config } = lastStatus;
   renderLanBox();
-  $("#engineDot").className = "dot " + (s.big.up ? "ok" : "err");
-  $("#engineTxt").textContent = s.big.up
+  const eng = svcState(s.big, false).st;
+  $("#engineDot").className = "dot " + (eng === "ready" ? "ok" : eng === "starting" ? "starting" : eng === "error" ? "err" : "off");
+  $("#engineTxt").textContent = eng === "ready"
     ? `${config.model_big} · ctx ${s.big.ctx ? Math.round(s.big.ctx / 1024) + "k" : "?"}`
-    : "engine fermo — Stato ▶";
+    : eng === "starting" ? "LLM grande in avvio…" : eng === "error" ? "errore all'avvio — vedi Stato" : "LLM grande fermo — Stato ▶";
   const fmtCtx = c => c ? (c >= 1024 ? Math.round(c / 1024) + "k" : c) : "—";
-  $("#srvCards").innerHTML = `
-    <div class="card"><h3><span class="dot ${s.big.up ? "ok" : "err"}"></span> Modello big
-        <span class="badge ${s.big.up ? "up" : "down"}" style="margin-left:auto">${s.big.up ? "attivo" : "fermo"}</span></h3>
-      <div class="srv"><b>${esc(s.big.alias || "")}</b><span class="badge">:${s.big.port}</span></div>
-      <div class="detail">${esc((s.big.model_path || "").split("/").pop() || "")}</div>
-      <div class="detail">contesto ${fmtCtx(s.big.ctx)}${s.big.pid ? " · pid " + s.big.pid : ""}</div></div>
-    <div class="card"><h3><span class="dot ${s.small.up ? "ok" : "err"}"></span> Modello small
-        <span class="badge ${s.small.up ? "up" : "down"}" style="margin-left:auto">${s.small.up ? "attivo" : "fermo"}</span></h3>
-      <div class="srv"><b>${esc(s.small.alias || "")}</b><span class="badge">:${s.small.port}</span></div>
-      <div class="detail">${config.no_small ? "" : esc((s.small.model_path || "").split("/").pop() || "")}</div>
-      <div class="detail">${config.no_small ? "disattivato (no_small)" : "contesto " + fmtCtx(s.small.ctx) + (s.small.pid ? " · pid " + s.small.pid : "")}</div></div>
-    <div class="card"><h3><span class="dot ${s.proxy.up ? "ok" : "err"}"></span> Proxy Anthropic
-        <span class="badge ${s.proxy.up ? "up" : "down"}" style="margin-left:auto">${s.proxy.up ? "attivo" : "fermo"}</span></h3>
-      <div class="srv"><b>ANTHROPIC_BASE_URL</b><span class="badge">:${s.proxy.port}</span></div>
-      <div class="detail">${s.proxy.pid ? "pid " + s.proxy.pid : ""}</div></div>`;
+  $("#srvCards").innerHTML = [
+    svcCard({ name: "LLM grande", role: "Ragionamento, codice e chat", sv: s.big,
+              rows: [["Alias", s.big.alias], ["Modello", (s.big.model_path || "").split("/").pop()],
+                     ["Porta", ":" + s.big.port], ["Contesto", fmtCtx(s.big.ctx)], ["PID", s.big.pid]] }),
+    svcCard({ name: "LLM piccolo", role: "Task leggeri e subagent", sv: s.small, off: !!config.no_small,
+              offText: "disattivato (no_small)",
+              rows: [["Alias", s.small.alias], ["Modello", (s.small.model_path || "").split("/").pop()],
+                     ["Porta", ":" + s.small.port], ["Contesto", fmtCtx(s.small.ctx)], ["PID", s.small.pid]] }),
+    svcCard({ name: "Proxy Anthropic", role: "Traduce l'API di Claude Code in OpenAI", sv: s.proxy,
+              rows: [["ANTHROPIC_BASE_URL", `http://127.0.0.1:${s.proxy.port}`], ["PID", s.proxy.pid]] }),
+    svcCard({ name: "Embedding", role: "Ricerca semantica (RAG)", sv: s.embed || {}, off: !s.embed,
+              offText: "non configurato — imposta «GGUF embedding» nelle Impostazioni",
+              rows: s.embed ? [["Alias", s.embed.alias], ["Modello", (s.embed.model_path || "").split("/").pop()],
+                               ["Porta", ":" + s.embed.port], ["PID", s.embed.pid]] : [] }),
+  ].join("");
   $("#docCards").innerHTML = doctor.map((d, i) => `
     <div class="card"><h3><span class="dot ${d.ok ? "ok" : d.warn ? "warn" : "err"}"></span> ${esc(d.label)}</h3>
       <div class="detail">${esc(d.detail)}</div>
@@ -2660,14 +2959,21 @@ const CFG_SCHEMA = [
     d: "Cache reuse del modello leggero. Vuoto significa usa lo stesso valore del big.", def: "", unit: "token" },
   { k: "reasoning_budget", t: "range", min: 0, max: 16384, step: 512, l: "Budget reasoning",
     d: "Numero massimo di token che il modello può usare per ragionare prima della risposta.", def: 4096, fmt: fmtK, gapBefore: true },
+  { k: "reasoning_effort", t: "select", opts: ["", "off", "low", "high", "xhigh"], emptyKey: "optTemplate", l: "Reasoning effort (LLM grande)",
+    d: "Livello di ragionamento passato a llama-server (--reasoning off / --reasoning-effort). Es. Qwen4 supporta xhigh/high/low/off. Vuoto = default del template. Solo llama.cpp.", def: "" },
+  { k: "reasoning_effort_small", t: "select", opts: ["", "off", "low", "high", "xhigh"], emptyKey: "optInherit", l: "Reasoning effort (LLM piccolo)",
+    d: "Come sopra, per l'LLM piccolo. Vuoto = eredita dall'LLM grande. Solo llama.cpp.", def: "" },
+  { k: "spec_mtp", t: "switch", l: "Speculative decoding MTP",
+    d: "Usa il layer MTP integrato nel modello, se presente (es. Qwen4), per la decodifica speculativa (--spec-type draft-mtp). Guadagno modesto. Solo llama.cpp.", def: false },
   { k: "presence_penalty", t: "range", min: 0, max: 2, step: 0.1, l: "Presence penalty",
     d: "Riduce le ripetizioni. Valori troppo alti possono peggiorare il codice.", def: 1.5 },
   { sect: "PDF e visione" },
   { k: "pdf_mode", t: "select", opts: ["hybrid", "text", "image"], l: "Modalità PDF",
     d: "hybrid: testo se basta, altrimenti immagini", def: "hybrid" },
-  { k: "mmproj", t: "text", l: "mmproj (visione)", d: 'vuoto = autodetect, "off" = visione disattivata', def: "" },
+  { k: "mmproj", t: "text", pick: "gguf", l: "mmproj LLM grande (visione)", d: 'vuoto = autodetect accanto al GGUF grande, "off" = visione disattivata', def: "" },
+  { k: "mmproj_small", t: "text", pick: "gguf", l: "mmproj LLM piccolo (visione)", d: "Projector per l'LLM piccolo, se diverso. Vuoto = nessuna visione sul piccolo (risparmia memoria). Solo llama.cpp.", def: "" },
   { sect: "Embedding (RAG)" },
-  { k: "embed_gguf", t: "text", l: "GGUF embedding", d: "vuoto = nessuno slot. Un modello di embedding qui abilita /v1/embeddings via proxy (ricerca semantica). NON metterlo in big/small: manda la chat in loop", def: "" },
+  { k: "embed_gguf", t: "text", pick: "gguf", l: "GGUF embedding", d: "vuoto = nessuno slot. Un modello di embedding qui abilita /v1/embeddings via proxy (ricerca semantica). NON metterlo in big/small: manda la chat in loop", def: "" },
   { k: "model_embed", t: "text", l: "Alias embedding", d: "", def: "embed" },
   { k: "embed_batch", t: "select", opts: [1024, 2048, 4096, 8192, 16384], l: "Batch embedding",
     d: "batch fisico e context dello slot embedding; deve coprire i chunk piu' lunghi", def: 8192 },
@@ -2701,6 +3007,7 @@ const CFG_SCHEMA = [
 ];
 
 let cfgJsonMode = false;
+let cfgAdvOpen = false;   // lo stato aperto/chiuso di "Avanzate" sopravvive ai re-render (cambio lingua)
 
 const CFG_BASIC_SECTIONS = new Set(["Modelli", "Studio"]);
 const CFG_LANGS = [
@@ -2763,14 +3070,15 @@ function cfgFieldHtml(f, cfg) {
   else if (f.t === "switch")
     ctl = `<label class="sw"><input type="checkbox" id="${id}" ${v ? "checked" : ""}><span class="tk"></span></label>`;
   else if (f.t === "select")
-    ctl = `<span class="selectCtl"><select id="${id}">${f.opts.map(o => `<option ${String(o) === String(v) ? "selected" : ""}>${o}</option>`).join("")}</select>${f.unit ? `<span class="unitHint">${esc(f.unit)}</span>` : ""}</span>`;
+    ctl = `<span class="selectCtl"><select id="${id}">${f.opts.map(o => `<option value="${esc(String(o))}" ${String(o) === String(v) ? "selected" : ""}>${o === "" ? esc(cfgText("ui." + (f.emptyKey || "optInherit"), f.emptyKey === "optTemplate" ? "default del template" : "eredita dal grande")) : esc(String(o))}</option>`).join("")}</select>${f.unit ? `<span class="unitHint">${esc(f.unit)}</span>` : ""}</span>`;
   else if (f.t === "range") {
     const fmt = f.fmt || (x => x);
     ctl = `<span class="rangeCtl"><input type="range" id="${id}" min="${f.min}" max="${f.max}" step="${f.step}" value="${v}">
            <span class="rangeVal"><span class="rv">${fmt(v)}</span>${f.unit ? `<span class="unitHint">${esc(f.unit)}</span>` : ""}</span></span>`;
   }
-  const help = f.d ? `<button type="button" class="helpIcon" data-tip="${esc(f.d)}" aria-label="${esc(f.d)}">?</button>` : "";
-  return `<div class="frow ${f.gapBefore ? "gapBefore" : ""}" data-cfg-row="${esc(f.k || "")}"><span class="fl">${esc(f.l)}${help}</span>${ctl}</div>`;
+  // etichetta + aiuto inline (prima era un tooltip al passaggio del mouse): leggibile anche da tastiera/touch
+  const help = f.d ? `<span class="fhelp" id="${id}_h">${esc(f.d)}</span>` : "";
+  return `<div class="frow ${f.gapBefore ? "gapBefore" : ""}" data-cfg-row="${esc(f.k || "")}"><label class="flab" for="${id}"><span class="fl">${esc(f.l)}</span>${help}</label>${ctl}</div>`;
 }
 
 function renderCfgForm(cfg) {
@@ -2788,15 +3096,17 @@ function renderCfgForm(cfg) {
       advanced[advanced.length - 1].rows.push(row);
     }
   }
+  const grp = g => `<section class="cfgGroup"><h3 class="fsect">${esc(cfgText("sect." + g.sect, g.sect))}</h3><div class="cfgCard">${g.rows.join("")}</div></section>`;
   const langOptions = CFG_LANGS.map(([code, name]) => `<option value="${esc(code)}" ${code === cfgLang ? "selected" : ""}>${esc(name)}</option>`).join("");
   $("#cfgForm").innerHTML = `
     <div class="cfgLangRow"><label for="cfgLang">${esc(cfgText("ui.language", "Lingua"))}</label><select id="cfgLang">${langOptions}</select></div>
     <div class="cfgBlockTitle">${esc(cfgText("ui.basic", "Basic"))}</div>
-    ${basic.map(g => `<div class="fsect">${esc(cfgText("sect." + g.sect, g.sect))}</div>${g.rows.join("")}`).join("")}
-    <details class="cfgAcc">
-      <summary>${esc(cfgText("ui.advanced", "Advanced"))}</summary>
-      ${advanced.map(g => `<div class="fsect">${esc(cfgText("sect." + g.sect, g.sect))}</div>${g.rows.join("")}`).join("")}
+    ${basic.map(grp).join("")}
+    <details class="cfgAcc"${cfgAdvOpen ? " open" : ""}>
+      <summary>${esc(cfgText("ui.advanced", "Advanced"))}<span class="accHint">${esc(advanced.map(g => cfgText("sect." + g.sect, g.sect)).join(" · "))}</span></summary>
+      ${advanced.map(grp).join("")}
     </details>`;
+  $("#cfgForm .cfgAcc").addEventListener("toggle", e => { cfgAdvOpen = e.target.open; });
   $("#cfgLang").addEventListener("change", async e => {
     const currentCfg = collectCfgForm();
     await loadCfgLanguage(e.target.value);
@@ -2810,12 +3120,17 @@ function renderCfgForm(cfg) {
     const fmt = f.fmt || (x => x);
     el.addEventListener("input", () => { el.nextElementSibling.querySelector(".rv").textContent = fmt(Number(el.value)); });
   }
-  validateCfgForm();
-  for (const k of ["backend", "big_gguf", "small_gguf", "big_mlx", "small_mlx"]) {
-    const el = $("#cf_" + k);
-    if (el) el.addEventListener("input", validateCfgForm);
-    if (el) el.addEventListener("change", validateCfgForm);
+  for (const f of CFG_SCHEMA) {            // aiuto inline collegato al controllo per i lettori di schermo
+    if (f.sect) continue;
+    const c = $("#cf_" + f.k), h = $("#cf_" + f.k + "_h");
+    if (c && h) c.setAttribute("aria-describedby", h.id);
   }
+  validateCfgForm();
+  updateCfgDirty();
+  // validazione e indicatore "modifiche non salvate" su ogni variazione del form
+  const onCfgEdit = () => { validateCfgForm(); updateCfgDirty(); };
+  $("#cfgForm").addEventListener("input", onCfgEdit);
+  $("#cfgForm").addEventListener("change", onCfgEdit);
   $("#cfgForm").querySelectorAll(".pickPath").forEach(btn => btn.onclick = async () => {
     let path = "";
     if (btn.dataset.pick === "dir" && window.ds4PickDirectory) path = await window.ds4PickDirectory();
@@ -2837,7 +3152,11 @@ function collectCfgForm() {
     if (!el) continue;
     if (f.t === "switch") out[f.k] = el.checked;
     else if (f.t === "num" || f.t === "range") out[f.k] = Number(el.value);
-    else if (f.t === "select") out[f.k] = isNaN(f.opts[0]) ? el.value : Number(el.value);
+    else if (f.t === "select") {
+      // elenchi numerici (batch, cache_reuse...): "" resta "" (= eredita), mai 0
+      const numeric = f.opts.some(o => o !== "" && !isNaN(o));
+      out[f.k] = el.value === "" ? "" : numeric ? Number(el.value) : el.value;
+    }
     else out[f.k] = el.value.trim();
   }
   return out;
@@ -2860,20 +3179,43 @@ function validateCfgObject(cfg) {
     if (badMlx(bigMlx)) errors.push(["big_mlx", "MLX big deve puntare alla cartella del modello, non a un singolo file."]);
     if (badMlx(smallMlx)) errors.push(["small_mlx", "MLX small deve puntare alla cartella del modello, non a un singolo file."]);
   }
+  // porte: intero 1-65535
+  for (const k of ["proxy_port", "big_port", "small_port", "embed_port"]) {
+    if (cfg[k] === undefined || cfg[k] === "") continue;
+    const n = Number(cfg[k]);
+    if (!Number.isInteger(n) || n < 1 || n > 65535) errors.push([k, cfgText("ui.errPort", "La porta deve essere un intero tra 1 e 65535.")]);
+  }
+  // llama.cpp richiede ubatch <= batch
+  const num = v => (v === "" || v === undefined || v === null) ? null : Number(v);
+  const ub = num(cfg.ubatch), b = num(cfg.batch);
+  if (ub && b && ub > b) errors.push(["ubatch", cfgText("ui.errUbatch", "Il micro-batch deve essere minore o uguale al batch.")]);
+  const ubs = num(cfg.ubatch_small), bs = num(cfg.batch_small) ?? b;
+  if (ubs && bs && ubs > bs) errors.push(["ubatch_small", cfgText("ui.errUbatch", "Il micro-batch deve essere minore o uguale al batch.")]);
   return errors;
+}
+
+function updateCfgDirty() {
+  const el = $("#cfgDirty");
+  if (!el) return;
+  el.textContent = cfgText("ui.unsaved", "Modifiche non salvate");
+  el.hidden = !cfgIsDirty();
 }
 
 function validateCfgForm() {
   $("#cfgForm")?.querySelectorAll(".frow.invalid").forEach(row => {
     row.classList.remove("invalid");
     row.querySelector(".ferr")?.remove();
+    row.querySelector("[aria-invalid]")?.removeAttribute("aria-invalid");
   });
   const errors = validateCfgObject(collectCfgForm());
   for (const [key, msg] of errors) {
     const row = $(`[data-cfg-row="${key}"]`);
     if (!row) continue;
     row.classList.add("invalid");
-    row.insertAdjacentHTML("beforeend", `<div class="ferr">${esc(msg)}</div>`);
+    const acc = row.closest("details.cfgAcc");
+    if (acc) acc.open = true;              // l'errore non deve restare nascosto nelle Avanzate
+    row.insertAdjacentHTML("beforeend", `<div class="ferr" role="alert" id="cf_${key}_e">${esc(msg)}</div>`);
+    row.querySelector("input,select")?.setAttribute("aria-invalid", "true");
   }
   return errors;
 }
@@ -2921,6 +3263,7 @@ async function loadConfig() {
   try { cfg = JSON.parse(j.text); } catch {}
   renderCfgForm(cfg);
   cfgSnapshot = cfgCurrentJson();             // baseline = stato appena caricato
+  updateCfgDirty();
   $("#cfgMsg").textContent = j.missing ? "config.json non esiste ancora: salvando lo crei." : "";
   $("#cfgMsg").style.color = "var(--dim)";
 }
@@ -2946,6 +3289,7 @@ async function saveConfig() {
   $("#cfgMsg").style.color = j.ok ? "var(--ok)" : "var(--err)";
   if (j.ok) {
     cfgSnapshot = cfgCurrentJson();   // aggiorna la baseline: niente più "dirty"
+    updateCfgDirty();
     // confirm() è mappato a NSAlert dal wrapper nativo (vedi DS4UIDelegate).
     if (confirm(cfgText("ui.relaunchAsk", "Impostazioni salvate. Riavviare ora ccllrun Studio per applicarle? I modelli restano attivi.")))
       relaunchStudio();
@@ -3244,10 +3588,70 @@ attachSlash($("#inp"), () => cur()?.dirs[0] || "");
 renderChatList(); renderRecents();
 const h = new Date().getHours();
 $("#helloTxt").textContent = h < 6 ? "Notte fonda, eh?" : h < 13 ? "Buongiorno" : h < 18 ? "Buon pomeriggio" : "Buonasera";
+
+/* ============ ACCESSIBILITA' (tastiera, dialoghi) ============ */
+/* elementi cliccabili non nativi: raggiungibili con Tab, attivabili con Invio/Spazio */
+const A11Y_SEL = ".nav, .citem, .ritem, .chip.add, .moreRow, .modelItem, .wpTab, .wpMenuItem, .dpItem:not(.dim)";
+function a11yEnhance(root) {
+  (root || document).querySelectorAll(A11Y_SEL).forEach(el => {
+    if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "0");
+    if (!el.getAttribute("role")) el.setAttribute("role", el.classList.contains("nav") || el.classList.contains("citem") || el.classList.contains("ritem") ? "link" : "button");
+    if (el.classList.contains("nav") && !el.title) el.title = el.textContent.trim();   // etichetta nel rail compatto
+  });
+}
+a11yEnhance();
+let a11yQueued = false;
+new MutationObserver(() => {
+  if (a11yQueued) return;
+  a11yQueued = true;
+  requestAnimationFrame(() => { a11yQueued = false; a11yEnhance(); });
+}).observe(document.body, { childList: true, subtree: true });
+document.addEventListener("keydown", e => {
+  if ((e.key === "Enter" || e.key === " ") && !e.isComposing) {
+    const el = e.target.closest?.(A11Y_SEL);
+    if (el && el === e.target) { e.preventDefault(); el.click(); }
+  }
+  if (e.key === "Escape") {
+    // chiude il livello più in alto: picker cartelle > conferma modifiche > menu del pannello
+    if ($("#dirPickOverlay").classList.contains("on")) { $("#dpCancel").click(); e.preventDefault(); }
+    else if ($("#modalOverlay").classList.contains("on")) { $("#mCancel").click(); e.preventDefault(); }
+    else if ($("#wpMenu")?.classList.contains("open")) { $("#btnWorkMenu").click(); $("#btnWorkMenu").focus(); e.preventDefault(); }
+  }
+  // focus trap dentro i dialoghi aperti
+  if (e.key === "Tab") {
+    const ov = [$("#dirPickOverlay"), $("#modalOverlay")].find(o => o.classList.contains("on"));
+    if (!ov) return;
+    const f = [...ov.querySelectorAll("button, input, select, textarea, [tabindex='0']")].filter(x => !x.disabled && x.offsetParent !== null);
+    if (!f.length) return;
+    const first = f[0], last = f[f.length - 1];
+    if (!ov.contains(document.activeElement)) { first.focus(); e.preventDefault(); }
+    else if (e.shiftKey && document.activeElement === first) { last.focus(); e.preventDefault(); }
+    else if (!e.shiftKey && document.activeElement === last) { first.focus(); e.preventDefault(); }
+  }
+});
+/* focus: sposta nel dialogo all'apertura, ripristina alla chiusura (i dialoghi stanno dopo lo script: attendi il DOM) */
+window.addEventListener("DOMContentLoaded", () => {
+for (const [id, focusSel] of [["modalOverlay", "#mSave"], ["dirPickOverlay", "#dpPath"]]) {
+  const ov = document.getElementById(id);
+  let prev = null;
+  new MutationObserver(() => {
+    if (ov.classList.contains("on")) { prev = document.activeElement; setTimeout(() => ov.querySelector(focusSel)?.focus(), 0); }
+    else if (prev) { try { prev.focus(); } catch {} prev = null; }
+  }).observe(ov, { attributes: true, attributeFilter: ["class"] });
+}
+document.getElementById("modalOverlay").addEventListener("mousedown", e => { if (e.target.id === "modalOverlay") $("#mCancel").click(); });
+document.getElementById("dirPickOverlay").addEventListener("mousedown", e => { if (e.target.id === "dirPickOverlay") $("#dpCancel").click(); });
+});
+/* le textarea del prompt crescono con il contenuto (fino al max-height CSS) */
+for (const ta of [$("#inp"), $("#homeInp")]) {
+  const fit = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 240) + "px"; };
+  ta.addEventListener("input", fit);
+  ta.addEventListener("focus", fit);
+}
 </script>
 <div id="modalOverlay">
-  <div class="modal">
-    <h3>Modifiche non salvate</h3>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="mTitle">
+    <h3 id="mTitle">Modifiche non salvate</h3>
     <p>Hai modifiche non salvate nelle Impostazioni. Cosa vuoi fare?</p>
     <div class="mrow">
       <button id="mCancel">Annulla</button>
@@ -3259,7 +3663,7 @@ $("#helloTxt").textContent = h < 6 ? "Notte fonda, eh?" : h < 13 ? "Buongiorno" 
 
 <!-- picker remoto: naviga il filesystem del Mac che esegue Studio -->
 <div id="dirPickOverlay">
-  <div class="modal dpModal">
+  <div class="modal dpModal" role="dialog" aria-modal="true" aria-labelledby="dpTitle">
     <h3 id="dpTitle">Seleziona cartella</h3>
     <p id="dpHint">Le cartelle sono quelle del Mac che esegue Studio, non del dispositivo da cui ti colleghi.</p>
     <div class="dpBar">

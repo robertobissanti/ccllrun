@@ -63,8 +63,8 @@ First run bootstraps the rest by itself: `~/.ccllrun/`, the Python venv with the
 
 | Component | Notes | Install |
 |---|---|---|
-| macOS Apple Silicon | tested on Darwin 25 (M1 Ultra) | — |
-| **llama.cpp** (`llama-server`) | recent build with Metal; needs `--reasoning-budget`, `--cache-reuse`, `-fa` | `brew install llama.cpp` |
+| macOS Apple Silicon **or Linux** | tested on macOS (M1 Ultra); Linux works with the llama.cpp backend (CUDA/Vulkan/CPU build); Windows via WSL2. Studio's native window is macOS-only, but `make serve` runs it as a web app anywhere | — |
+| **llama.cpp** (`llama-server`) | recent build (Metal on macOS); needs `--reasoning-budget`, `--cache-reuse`, `-fa`; Qwen4 needs ≥ 1.1.0 (`qwen4exp` arch), 1.1.1 recommended | `brew install llama.cpp` (macOS/Linux) or build from source |
 | **Claude Code** (`claude`) | ≥ 2.x | `npm install -g @anthropic-ai/claude-code` |
 | **Python** | ≥ 3.10 with `venv` | `brew install python@3.13` |
 | Xcode CLT (`clang++`) | only to build Studio | `xcode-select --install` |
@@ -92,10 +92,33 @@ ccllrun does not require one fixed model. It is built around roles: a **large LL
 | Role | Model | Config key | Link |
 |---|---|---|---|
 | **Large LLM** | Qwen3.6-35B-A3B, Q4_K_XL, with `mmproj-F32.gguf` for vision | `big_gguf`, `mmproj` | [unsloth/Qwen3.6-35B-A3B-GGUF](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF) |
+| Large LLM alternative | **Qwen4-35B-A3B**, Q4_K_M, with `mmproj-Qwen4-35B-A3B-BF16.gguf` — see [Qwen4 notes](#qwen4-notes) | `big_gguf`, `mmproj` | [lmstudio-community/Qwen4-35B-A3B-GGUF](https://huggingface.co/lmstudio-community/Qwen4-35B-A3B-GGUF) |
 | Large LLM alternative | Qwen3.6-27B with MTP, useful for speculative decoding experiments | `big_gguf` | [unsloth/Qwen3.6-27B-MTP-GGUF](https://huggingface.co/unsloth/Qwen3.6-27B-MTP-GGUF) |
 | **Small LLM** | history-9b, Q4_K_M | `small_gguf` | [ghost-actual/Qwen3.6-9B-Heretic-History-Q4_K_M-GGUF](https://huggingface.co/ghost-actual/Qwen3.6-9B-Heretic-History-Q4_K_M-GGUF) |
 
-Download the `.gguf` files and set the paths in `~/.ccllrun/config.json`. Any chat-instruct GGUF can be used, but the defaults are tuned around a large Qwen model plus a smaller fast model. If the filename contains `MTP`, ccllrun enables speculative decoding by itself.
+Download the `.gguf` files and set the paths in `~/.ccllrun/config.json`. Any chat-instruct GGUF can be used, but the defaults are tuned around a large Qwen model plus a smaller fast model. If the filename contains `MTP` (or `spec_mtp` is on and the GGUF has an MTP layer), ccllrun enables speculative decoding by itself.
+
+Before starting a GGUF, ccllrun reads its header with [`ggufinfo.py`](ggufinfo.py) (shared by the launcher and Studio): it refuses embedding models as big/small, uses the model's recommended sampling (`general.sampling.*`) when present, and applies known compatibility fixes.
+
+#### Qwen4 notes
+
+Qwen4 (`general.architecture = qwen4exp`) needs llama.cpp ≥ 1.1.0 (1.1.1 recommended); ccllrun handles the rough edges automatically:
+
+- **Pre-tokenizer**: the GGUF declares `tokenizer.ggml.pre = "qwen4"`. llama.cpp 1.1.1 supports it natively; 1.1.0 rejects it (`unknown pre-tokenizer type: 'qwen4'`). ccllrun always starts with the native tokenizer and, only if the load fails with that error (it fails in under a second, before the weights load), retries once with `--override-kv tokenizer.ggml.pre=str:qwen35` (same BPE regex and vocabulary; verified to produce identical token ids). Your own `--override-kv tokenizer.ggml.pre=…` in `extra_big_flags` disables the retry.
+- **Sampling**: the GGUF recommends `temp 1.0, top_p 0.95, top_k 20`; ccllrun uses those instead of its generic `--temp 0.6`. `extra_big_flags` still wins (e.g. `--temp 0.3`).
+- **Reasoning**: the template supports `reasoning_effort` = `off`/`low`/`high`/`xhigh`. Set it with the `reasoning_effort` key (`off` maps to `--reasoning off`; ccllrun never sends `reasoning_effort=off` alone, which makes the template fail with *Conflicting thinking settings*).
+- **MTP**: the model has one MTP layer; `spec_mtp: true` enables `--spec-type draft-mtp`. Measured gain on M1 Ultra is small (~57.8 vs 56.5 tok/s), so it is off by default.
+
+Minimal config:
+
+```json
+{
+  "big_gguf": "~/.lmstudio/models/lmstudio-community/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-Q4_K_M.gguf",
+  "mmproj": "~/.lmstudio/models/lmstudio-community/Qwen4-35B-A3B-GGUF/mmproj-Qwen4-35B-A3B-BF16.gguf",
+  "extra_big_flags": "--jinja",
+  "reasoning_effort": ""
+}
+```
 
 ### MLX
 
@@ -165,12 +188,15 @@ Anything ccllrun doesn't recognize is passed through to `claude`.
 | `--cache-reuse <n>` / `--cache-reuse-small <n>` | min gap to reuse KV cache around a hole (default 256) |
 | `--kv <type>` | KV cache quantization: `f16` \| `q8_0` \| `q4_0` |
 | `--mmproj <path\|off>` | vision projector (default: autodetect next to the big GGUF) |
+| `--mmproj-small <path>` | vision projector for the small LLM (default: none) |
 | `--parallel <n>` | big-model parallel slots (**divides the context per slot**) |
 | `--parallel-small <n>` | small-model parallel slots (default: same as the big model) |
 | `--pdf-mode <m>` | `text` \| `image` \| `hybrid` |
 | `--port <n>` | proxy port (default 8765) |
 | `--tool-search` / `--no-tool-search` | enable/disable tool search (overrides global `settings.json`) |
 | `--subagent-small` / `--no-subagent-small` | with tool search on, run subagents on the small model (default: on) |
+| `--reasoning-effort <v>` / `--reasoning-effort-small <v>` | `off` \| `low` \| `high` \| `xhigh` (default: template default) |
+| `--mtp` / `--no-mtp` | enable/disable MTP speculative decoding on the big model |
 
 ### Watching the logs from another terminal
 
@@ -273,8 +299,12 @@ Precedence (weakest to strongest): **built-in defaults → `~/.ccllrun/config.js
 | `parallel` | — | `--parallel` | 1 | big-model parallel slots (>1 splits the context per slot) |
 | `parallel_small` | — | `--parallel-small` | `""` (= `parallel`) | small-model parallel slots; keep it at 1 so each request gets the full `ctx_small` |
 | `reasoning_budget` | — | — | 4096 | max reasoning tokens |
+| `reasoning_effort` | — | `--reasoning-effort` | `""` (template default) | `off` / `low` / `high` / `xhigh`; `off` → `--reasoning off`, others → `--reasoning-effort` (llama.cpp only) |
+| `reasoning_effort_small` | — | `--reasoning-effort-small` | `""` (= `reasoning_effort`) | same, for the small model |
+| `spec_mtp` | — | `--mtp` / `--no-mtp` | `false` | MTP speculative decoding when the GGUF has an MTP layer (always on for filenames containing `MTP`) |
 | `presence_penalty` | — | — | 1.5 | anti-repetition (lower it if code quality degrades) |
 | `mmproj` | `ccllrun_MMPROJ` | `--mmproj` | `""` (autodetect) | vision projector; `"off"` to disable |
+| `mmproj_small` | `ccllrun_MMPROJ_SMALL` | `--mmproj-small` | `""` | vision projector for the small LLM; empty = no vision on the small |
 | `pdf_mode` | `ccllrun_PDF_MODE` | `--pdf-mode` | `hybrid` | `text` / `image` / `hybrid` |
 | `proxy_port` | `ccllrun_PROXY_PORT` | `--port` | 8765 | proxy port |
 | `big_port` | `ccllrun_BIG_PORT` | — | 8001 | big llama-server port |
@@ -363,6 +393,8 @@ After changing server parameters: `ccllrun stop` and restart (or Studio → Stat
 - **`kIOGPUCommandBufferCallbackErrorOutOfMemory` errors** → context too large for memory: lower `ctx_big` and keep `cc_auto_compact_window` below it.
 - **PDFs arrive as `[PDF rimosso]`** → `~/.ccllrun/venv/bin/pip install pymupdf`.
 - **Repetitive output or degraded code** → lower `presence_penalty` (1.0 or 0).
+- **`unknown pre-tokenizer type: 'qwen4'`** → llama.cpp is older than 1.1.1: upgrade (`brew upgrade llama.cpp`), or outside ccllrun add `--override-kv tokenizer.ggml.pre=str:qwen35`.
+- **`Conflicting thinking settings` (HTTP 500)** → something passed `reasoning_effort=off` without `enable_thinking=false`; use `reasoning_effort: "off"` in the config instead (maps to `--reasoning off`).
 - **Studio UI looks stale** → sidebar → *Reload UI*.
 
 ## Roadmap

@@ -16,33 +16,66 @@ Env:
   STUDIO_PORT  dashboard port (default 8770)
   STUDIO_HOST  bind host (default 127.0.0.1; use 0.0.0.0 for LAN)
   CCLLRUN_BIN  ccllrun script path (default: ../ccllrun relative to this file)
+
+Layout / Struttura:
+  1. config & DEFAULTS        2. setup doctor + /api/status
+  3. stack control            4. chat (claude -p) + permessi
+  5. terminal + files         6. web research
+  7. models / HF downloads    8. config & MCP routes
+  9. routes + main
+
+Platform / Piattaforma: macOS is the primary target (native WKWebView shell);
+on Linux the server runs as a plain web app (STUDIO_PORT=8770 python server.py).
+macOS-only features are guarded by IS_MAC.
+macOS e' il target primario; su Linux gira come web app. Le funzioni solo-macOS
+sono protette da IS_MAC.
 """
 
 import asyncio
 import contextlib
-import fcntl
 import glob
 import html
 from html.parser import HTMLParser
 import json
 import os
-import pty
 import re
+import shlex
 import shutil
 import signal
 import socket
-import struct
 import sys
-import termios
 from urllib.parse import parse_qs, quote_plus, urlparse
 from pathlib import Path
 
 from aiohttp import web, ClientSession, ClientTimeout
 
+# POSIX-only modules: missing on Windows -> terminal/lock degrade gracefully.
+# Moduli solo POSIX: assenti su Windows -> terminale/lock degradano senza errori.
+try:
+    import fcntl, pty, struct, termios
+    HAS_PTY = True
+except ImportError:           # pragma: no cover
+    fcntl = pty = struct = termios = None
+    HAS_PTY = False
+
+IS_MAC = sys.platform == "darwin"
+IS_LINUX = sys.platform.startswith("linux")
+
 HERE = Path(__file__).resolve().parent
 CC_DIR = Path.home() / ".ccllrun"
 CONFIG_FILE = CC_DIR / "config.json"
 MCP_FILE = CC_DIR / "mcp_servers.json"
+
+# Shared GGUF reader: bundle Resources/ (=HERE), repo root, ~/.ccllrun.
+# Lettore GGUF condiviso: bundle (=HERE), root del repo, ~/.ccllrun.
+for _d in (HERE, HERE.parent, CC_DIR):
+    if (_d / "ggufinfo.py").is_file():
+        sys.path.insert(0, str(_d))
+        break
+try:
+    import ggufinfo
+except ImportError:           # degrade: no GGUF facts / niente fatti sul GGUF
+    ggufinfo = None
 
 # Finder-launched apps inherit only /usr/bin:/bin. Extend the process PATH before
 # resolving any binary; subprocesses inherit it.
@@ -87,7 +120,12 @@ DEFAULTS = {
     "studio_lan_enabled": False,
     "cc_tool_search": False,
     "cc_subagent_small": True,
+    # Reasoning effort per modello ("" = default del modello) / spec decoding MTP.
+    "reasoning_effort": "", "reasoning_effort_small": "",
+    "spec_mtp": False,
 }
+
+REASONING_EFFORTS = ("", "off", "low", "high", "xhigh")
 
 # Nomi dei server MCP per la nota nel system prompt del big (con tool search
 # attiva): SOLO i nomi, mai i tool o gli schemi, che devono restare deferred.
@@ -103,6 +141,9 @@ def mcp_server_names():
         pass
     return ", ".join(sorted(names))
 
+# ============================================================================
+# 1. CONFIG & HELPERS / configurazione e utilita'
+# ============================================================================
 LOGS = {"big": "llama-big.log", "small": "llama-small.log", "proxy": "proxy.log"}
 DOWNLOADS = {}
 DOWNLOAD_SEQ = 0
@@ -198,6 +239,9 @@ def pid_alive(pidfile):
         return None
 
 
+# ============================================================================
+# 2. SETUP DOCTOR + STATUS / diagnosi setup e stato server
+# ============================================================================
 # ---------------------------------------------------------------- /api/status
 async def api_status(request):
     cfg = load_config()
@@ -226,6 +270,12 @@ async def api_status(request):
     big_emb = gguf_is_embedding(big_gguf) if backend == "llama.cpp" else ""
     small_emb = gguf_is_embedding(small_gguf) if backend == "llama.cpp" else ""
     embed_gguf = cfg.get("embed_gguf") or ""
+    # fatti informativi dal GGUF (arch, override Qwen4, MTP): mai errori
+    big_facts = gguf_facts(big_gguf) if backend == "llama.cpp" else []
+    small_facts = gguf_facts(small_gguf) if backend == "llama.cpp" else []
+
+    def with_facts(detail, facts):
+        return detail + "".join(f" · {f}" for f in facts) if facts else detail
 
     doctor = [
         check(backend == "llama.cpp" or backend == "mlx-lm", "backend", backend,
@@ -242,9 +292,9 @@ async def api_status(request):
               "creato automaticamente al primo `ccllrun`", warn=True, action={"kind": "start", "label": "Avvia stack"}),
         check(Path(CCLLRUN_BIN).is_file(), "script ccllrun", CCLLRUN_BIN,
               "imposta CCLLRUN_BIN o reinstalla lo script"),
-        check(backend != "llama.cpp" or (big_gguf and Path(big_gguf).is_file() and str(big_gguf).lower().endswith(".gguf") and not big_emb), "GGUF big", (big_emb and f"{big_gguf} — {big_emb}") or big_gguf or "non configurato",
+        check(backend != "llama.cpp" or (big_gguf and Path(big_gguf).is_file() and str(big_gguf).lower().endswith(".gguf") and not big_emb), "GGUF big", with_facts((big_emb and f"{big_gguf} — {big_emb}") or big_gguf or "non configurato", big_facts),
               big_emb and "scegli un modello generativo per big_gguf" or "imposta big_gguf in config.json", action={"kind": "config", "label": "Apri Impostazioni"}),
-        check(backend != "llama.cpp" or (small_gguf and Path(small_gguf).is_file() and str(small_gguf).lower().endswith(".gguf") and not small_emb), "GGUF small", (small_emb and f"{small_gguf} — {small_emb}") or small_gguf or "non configurato",
+        check(backend != "llama.cpp" or (small_gguf and Path(small_gguf).is_file() and str(small_gguf).lower().endswith(".gguf") and not small_emb), "GGUF small", with_facts((small_emb and f"{small_gguf} — {small_emb}") or small_gguf or "non configurato", small_facts),
               small_emb and "scegli un modello generativo per small_gguf (l'embedding va in embed_gguf)" or "opzionale: small_gguf in config.json (o no_small: true)", warn=not small_emb, action={"kind": "config", "label": "Apri Impostazioni"}),
         check(backend != "mlx-lm" or looks_like_mlx_dir(big_mlx), "MLX big", big_mlx or "non configurato",
               mlx_dir_error(big_mlx) or "imposta big_mlx alla cartella del modello MLX", action={"kind": "config", "label": "Apri Impostazioni"}),
@@ -252,6 +302,10 @@ async def api_status(request):
               mlx_dir_error(small_mlx) or "opzionale: small_mlx alla cartella del modello MLX", warn=True, action={"kind": "config", "label": "Apri Impostazioni"}),
         check(mmproj and Path(mmproj).is_file(), "mmproj (visione)", mmproj or "non trovato",
               "opzionale: scarica mmproj-*.gguf accanto al GGUF big", warn=True, action={"kind": "config", "label": "Apri Impostazioni"}),
+    ] + ([
+        check(Path(mmproj_small).is_file(), "mmproj small (visione)", mmproj_small,
+              "file non trovato: correggi mmproj_small o svuotalo", warn=True, action={"kind": "config", "label": "Apri Impostazioni"}),
+    ] if (mmproj_small := str(cfg.get("mmproj_small") or "")) not in ("", "off") and backend == "llama.cpp" else []) + [
         check(CONFIG_FILE.exists() and "_config_error" not in cfg, "config.json",
               cfg.get("_config_error") or str(CONFIG_FILE),
               "crea ~/.ccllrun/config.json (vedi config.example.json)", warn=not CONFIG_FILE.exists(), action={"kind": "config", "label": "Apri Impostazioni"}),
@@ -263,11 +317,10 @@ async def api_status(request):
     big_port, small_port, proxy_port = (int(cfg.get(k, DEFAULTS[k])) for k in ("big_port", "small_port", "proxy_port"))
     small_props = None
     if backend == "mlx-lm":
-        big_health, big_props = await asyncio.gather(
+        big_health, small_health = await asyncio.gather(
             http_json(f"http://127.0.0.1:{big_port}/v1/models"),
-            asyncio.sleep(0, result=None),
-        )
-        small_health = await http_json(f"http://127.0.0.1:{small_port}/v1/models")
+            http_json(f"http://127.0.0.1:{small_port}/v1/models"))
+        big_props = None
     else:
         big_health, big_props = await asyncio.gather(
             http_json(f"http://127.0.0.1:{big_port}/health"),
@@ -288,6 +341,8 @@ async def api_status(request):
         "big": {"up": big_health is not None, "port": big_port, "alias": cfg.get("model_big"),
                 "pid": pid_alive("llama-big.pid"),
                 "ctx": (big_props or {}).get("default_generation_settings", {}).get("n_ctx"),
+                "reasoning_effort": cfg.get("reasoning_effort") or "", "spec_mtp": bool(cfg.get("spec_mtp")),
+                "facts": big_facts,
                 "model_path": (big_props or {}).get("model_path") or (big_mlx if backend == "mlx-lm" else big_gguf)},
         "small": {"up": small_health is not None, "port": small_port, "alias": cfg.get("model_small"),
                   "pid": pid_alive("llama-small.pid"),
@@ -296,6 +351,8 @@ async def api_status(request):
                   "ubatch": cfg.get("ubatch_small") or sb,
                   "parallel": cfg.get("parallel_small") or cfg.get("parallel", DEFAULTS.get("parallel")),
                   "cache_reuse": cfg.get("cache_reuse_small") or cfg.get("cache_reuse", DEFAULTS.get("cache_reuse")),
+                  "reasoning_effort": cfg.get("reasoning_effort_small") or cfg.get("reasoning_effort") or "",
+                  "facts": small_facts,
                   "model_path": (small_props or {}).get("model_path") or (small_mlx if backend == "mlx-lm" else small_gguf)},
         "proxy": {"up": proxy_up, "port": proxy_port, "pid": pid_alive("proxy.pid")},
     }
@@ -307,9 +364,14 @@ async def api_status(request):
                               "studio": {"host": STUDIO_HOST, "port": STUDIO_PORT,
                                          "lan_enabled": STUDIO_HOST == "0.0.0.0",
                                          "lan_address": lan_address(),
+                                         "platform": sys.platform,
+                                         "native": IS_MAC,
                                          "action": action_snapshot()}})
 
 
+# ============================================================================
+# 3. STACK CONTROL / avvio-arresto dello stack (ccllrun servers/stop)
+# ============================================================================
 # ----------------------------------------------------- start/stop dello stack
 def require_csrf(request):
     if request.headers.get("X-Requested-With") != "ccllrun-studio":
@@ -406,7 +468,8 @@ async def run_server_action(kind, steps):
         CC_DIR.mkdir(exist_ok=True)
         lock_fh = open(ACTION_LOCK_FILE, "w")
         try:
-            fcntl.flock(lock_fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if fcntl:   # lock inter-processo solo POSIX / POSIX-only cross-process lock
+                fcntl.flock(lock_fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             ok = False
             output.append("[ccllrun Studio] un'altra azione sui server e' gia' in corso")
@@ -449,7 +512,8 @@ async def run_server_action(kind, steps):
     finally:
         if lock_fh:
             try:
-                fcntl.flock(lock_fh, fcntl.LOCK_UN)
+                if fcntl:
+                    fcntl.flock(lock_fh, fcntl.LOCK_UN)
                 lock_fh.close()
             except OSError:
                 pass
@@ -473,31 +537,26 @@ def start_server_action(kind, steps):
     return True
 
 
-async def api_start(request):
+async def _stack_action(request, kind, steps, started_msg, busy_msg):
+    """Common body of start/stop/restart. / Corpo comune di start/stop/restart."""
     require_csrf(request)
     if not Path(CCLLRUN_BIN).is_file():
         return web.json_response({"ok": False, "error": f"script non trovato: {CCLLRUN_BIN}"}, status=500)
-    started = start_server_action("start", [STEP_SERVERS])
+    started = start_server_action(kind, steps)
     return web.json_response({"ok": True, "accepted": started,
-                              "output": "avvio gia' in corso" if not started else "avvio avviato"})
+                              "output": started_msg if started else busy_msg})
+
+
+async def api_start(request):
+    return await _stack_action(request, "start", [STEP_SERVERS], "avvio avviato", "avvio gia' in corso")
 
 
 async def api_stop(request):
-    require_csrf(request)
-    if not Path(CCLLRUN_BIN).is_file():
-        return web.json_response({"ok": False, "error": f"script non trovato: {CCLLRUN_BIN}"}, status=500)
-    started = start_server_action("stop", [STEP_STOP])
-    return web.json_response({"ok": True, "accepted": started,
-                              "output": "azione gia' in corso" if not started else "arresto avviato"})
+    return await _stack_action(request, "stop", [STEP_STOP], "arresto avviato", "azione gia' in corso")
 
 
 async def api_restart(request):
-    require_csrf(request)
-    if not Path(CCLLRUN_BIN).is_file():
-        return web.json_response({"ok": False, "error": f"script non trovato: {CCLLRUN_BIN}"}, status=500)
-    started = start_server_action("restart", [STEP_STOP, STEP_SERVERS])
-    return web.json_response({"ok": True, "accepted": started,
-                              "output": "azione gia' in corso" if not started else "riavvio avviato"})
+    return await _stack_action(request, "restart", [STEP_STOP, STEP_SERVERS], "riavvio avviato", "azione gia' in corso")
 
 
 async def api_cancel(request):
@@ -533,35 +592,72 @@ async def api_relaunch(request):
     return web.json_response({"ok": True, "output": "riavvio di Studio in corso..."})
 
 
+def _clean_dirs(raw, strict=False):
+    """Expand and validate a list of directories. strict=True raises ValueError.
+    Espande e valida una lista di cartelle; strict=True solleva ValueError."""
+    out = []
+    for d in raw or []:
+        d = os.path.expanduser(str(d).strip())
+        if d and Path(d).is_dir():
+            out.append(d)
+        elif strict:
+            raise ValueError(f"cartella non valida: {d or '(vuota)'}")
+    return out
+
+
+def _linux_terminal_cmd(shell_cmd):
+    """First available terminal emulator on Linux, or None.
+    Primo emulatore di terminale disponibile su Linux, o None."""
+    for term, args in (("x-terminal-emulator", ["-e"]), ("gnome-terminal", ["--"]),
+                       ("konsole", ["-e"]), ("xfce4-terminal", ["-x"]), ("xterm", ["-e"])):
+        path = shutil.which(term)
+        if path:
+            return [path, *args, "bash", "-lc", shell_cmd + "; exec bash"]
+    return None
+
+
 async def api_launch(request):
-    """Apre Claude Code (ccllrun) in Terminal.app nella cartella di lavoro scelta."""
+    """Open Claude Code (ccllrun) in a terminal in the chosen folder.
+    macOS: Terminal.app via osascript; Linux: first terminal emulator found.
+    Apre Claude Code (ccllrun) in un terminale nella cartella scelta."""
     require_csrf(request)
     data = await request.json()
     cwd = os.path.expanduser((data.get("cwd") or "").strip())
     if not cwd or not Path(cwd).is_dir():
         return web.json_response({"ok": False, "error": f"cartella non valida: {cwd or '(vuota)'}"}, status=400)
-    add_dirs = []
-    for d in data.get("add_dirs") or []:
-        d = os.path.expanduser(str(d).strip())
-        if not d or not Path(d).is_dir():
-            return web.json_response({"ok": False, "error": f"cartella non valida: {d}"}, status=400)
-        add_dirs.append(d)
-    # quoting shell con shlex (un path con $ o ` dentro doppie virgolette espanderebbe),
-    # poi escaping come stringa AppleScript ("\ e " vanno protetti)
-    import shlex
+    try:
+        add_dirs = _clean_dirs(data.get("add_dirs"), strict=True)
+    except ValueError as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=400)
+    # quoting con shlex (un path con $ o ` dentro doppie virgolette espanderebbe)
     extra = "".join(" --add-dir " + shlex.quote(d) for d in add_dirs)
     shell_cmd = f"cd {shlex.quote(cwd)} && {shlex.quote(CCLLRUN_BIN)}{extra}"
-    as_cmd = shell_cmd.replace("\\", "\\\\").replace('"', '\\"')
+    if IS_MAC:
+        # escaping come stringa AppleScript: "\" e '"' vanno protetti
+        as_cmd = shell_cmd.replace("\\", "\\\\").replace('"', '\\"')
+        argv = ["osascript",
+                "-e", f'tell application "Terminal" to do script "{as_cmd}"',
+                "-e", 'tell application "Terminal" to activate']
+    elif IS_LINUX:
+        argv = _linux_terminal_cmd(shell_cmd)
+        if not argv:
+            return web.json_response({"ok": False, "error": "nessun terminale trovato: avvia a mano "
+                                      f"`{shell_cmd}`"}, status=501)
+    else:
+        return web.json_response({"ok": False, "error": "apertura del terminale non disponibile su questa piattaforma"},
+                                 status=501)
     proc = await asyncio.create_subprocess_exec(
-        "osascript",
-        "-e", f'tell application "Terminal" to do script "{as_cmd}"',
-        "-e", 'tell application "Terminal" to activate',
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
-    out, _ = await proc.communicate()
-    return web.json_response({"ok": proc.returncode == 0,
-                              "output": out.decode(errors="replace").strip()})
+        *argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+        start_new_session=not IS_MAC)
+    if IS_MAC:
+        out, _ = await proc.communicate()
+        return web.json_response({"ok": proc.returncode == 0, "output": out.decode(errors="replace").strip()})
+    return web.json_response({"ok": True, "output": "terminale aperto"})  # emulator stays alive: don't wait
 
 
+# ============================================================================
+# 4. CHAT = claude -p + PERMESSI / chat headless e approvazioni
+# ============================================================================
 # ---------------------------------------- chat = Claude Code headless
 # Ogni messaggio della chat esegue `claude -p --output-format stream-json`
 # nella cartella della sessione, puntato allo stack locale via proxy: la chat
@@ -587,6 +683,8 @@ async def api_perm_ask(request):
     # chiamata da permtool.py (localhost), non dalla GUI: niente CSRF
     global PERM_SEQ
     data = await request.json()
+    if data.get("cwd") and already_allowed(data["cwd"], data.get("tool_name") or "", data.get("input") or {}):
+        return web.json_response({"behavior": "allow", "updatedInput": data.get("input") or {}})
     PERM_SEQ += 1
     pid = str(PERM_SEQ)
     # il token lega la richiesta al turno di chat che l'ha generata: solo il
@@ -618,19 +716,115 @@ async def api_perm_pending(request):
                      if e["reply"] is None and (not e["token"] or e["token"] == token)]})
 
 
-def add_allow_rule(cwd, rule):
-    """Aggiunge una regola permissions.allow in .claude/settings.local.json del progetto."""
+_SHELL_SEPS = {"&&", "||", ";", "|", "&", "|&", ";;", "(", ")", "\n"}
+# Keywords are not commands: the command follows them (do ./calc, if test ...).
+# Le parole chiave non sono comandi: il comando e' quello che segue.
+_SHELL_KEYWORDS = {"do", "done", "then", "else", "elif", "fi", "if", "while", "until",
+                   "!", "{", "}", "time", "esac", "in"}
+# Their header (for x in a b; ...) is not a command / La loro intestazione non e' un comando.
+_SHELL_HEADERS = {"for", "select", "case", "function"}
+_HEREDOC_RE = re.compile(r"<<(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
+
+
+def strip_heredocs(command):
+    """Drop heredoc bodies: their lines are data, not commands.
+    Rimuove il corpo degli heredoc: sono dati, non comandi."""
+    out, delims = [], []
+    for line in command.split("\n"):
+        if delims:
+            tabs, word = delims[0]
+            if (line.lstrip("\t") if tabs else line) == word:
+                delims.pop(0)
+            continue
+        out.append(line)
+        delims += [(m.group(1) == "-", m.group(3)) for m in _HEREDOC_RE.finditer(line)]
+    return "\n".join(out)
+
+
+def bash_command_names(command):
+    """Command name of every sub-command, including loops, pipes and $(...):
+    'cd x && for e in a; do out=$(printf x | ./calc); done | sort' ->
+    ['cd', 'printf', './calc', 'sort'].
+    Claude Code checks each sub-command of a compound command against the rules,
+    so a rule on the first word alone (Bash(cd:*)) never covers the rest.
+    Nome di ogni sotto-comando (anche in cicli, pipe e $(...)). Claude Code valuta
+    ogni pezzo di un comando composto: una regola sul primo comando non basta."""
+    text = strip_heredocs(command).replace("\n", " ; ")
+    try:
+        lex = shlex.shlex(text, posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        toks = list(lex)
+    except ValueError:
+        toks = text.split()
+    names, expect, header = [], True, False
+    for t in toks:
+        if t in _SHELL_SEPS:
+            expect = True
+            if t != "(" and t != "|":
+                header = False
+        elif header:
+            continue                    # for x in a b c -> skip until ';'
+        elif expect:
+            if t in _SHELL_KEYWORDS:
+                continue
+            if t in _SHELL_HEADERS:
+                header = True
+                continue
+            if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t):
+                continue                # VAR=value cmd -> cmd ; out=$(cmd) -> cmd
+            if t not in names:
+                names.append(t)
+            expect = False
+    return names
+
+
+def perm_rules_for(tool_name, tool_input):
+    """Rules saved by 'Consenti sempre' / Regole salvate da 'Consenti sempre'."""
+    if tool_name == "Bash":
+        names = bash_command_names(str((tool_input or {}).get("command", "")))
+        return [f"Bash({n}:*)" for n in names] or ["Bash"]
+    return [tool_name]
+
+
+def project_allow_rules(cwd):
+    try:
+        cfg = json.loads((Path(cwd) / ".claude" / "settings.local.json").read_text())
+        return list((cfg.get("permissions") or {}).get("allow") or [])
+    except Exception:
+        return []
+
+
+def already_allowed(cwd, tool_name, tool_input):
+    """True if the project's saved rules already cover this request. Claude Code may
+    not reload settings.local.json in the middle of a turn, so Studio answers itself
+    instead of asking again. / True se le regole salvate coprono gia' la richiesta:
+    Claude Code puo' non rileggere settings.local.json a meta' turno."""
+    allow = set(project_allow_rules(cwd))
+    if tool_name in allow:
+        return True
+    if tool_name != "Bash" or not allow:
+        return False
+    command = str((tool_input or {}).get("command", ""))
+    if "`" in command or "<(" in command or ">(" in command:
+        return False                # backtick / process substitution: chiedi sempre
+    names = bash_command_names(command)
+    return bool(names) and all(f"Bash({n}:*)" in allow for n in names)
+
+
+def add_allow_rules(cwd, rules):
+    """Aggiunge regole permissions.allow in .claude/settings.local.json del progetto."""
     p = Path(cwd) / ".claude" / "settings.local.json"
     try:
         cfg = json.loads(p.read_text())
     except Exception:
         cfg = {}
     allow = cfg.setdefault("permissions", {}).setdefault("allow", [])
-    if rule not in allow:
-        allow.append(rule)
+    new = [r for r in rules if r not in allow]
+    if new:
+        allow.extend(new)
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(json.dumps(cfg, indent=2) + "\n")
-    return rule
+    return ", ".join(rules)
 
 
 async def api_perm_reply(request):
@@ -648,12 +842,8 @@ async def api_perm_reply(request):
         entry["reply"] = {"behavior": "allow"}
         if data.get("always"):
             info = entry["info"]
-            rule = info["tool_name"]
-            if rule == "Bash":     # regola sul prefisso: Bash(gcc:*)
-                first = str(info["input"].get("command", "")).strip().split(" ")[0]
-                rule = f"Bash({first}:*)" if first else "Bash"
-            try:
-                saved = add_allow_rule(info["cwd"], rule)
+            try:     # una regola per sotto-comando: Bash(cd:*), Bash(./calc:*), ...
+                saved = add_allow_rules(info["cwd"], perm_rules_for(info["tool_name"], info["input"]))
             except Exception as exc:
                 saved = f"(regola non salvata: {exc})"
     else:
@@ -672,11 +862,7 @@ async def api_claude(request):
     cwd = os.path.expanduser((data.get("cwd") or "").strip() or str(Path.home()))
     if not Path(cwd).is_dir():
         return web.json_response({"ok": False, "error": f"cartella non valida: {cwd}"}, status=400)
-    add_dirs = []
-    for d in data.get("add_dirs") or []:
-        d = os.path.expanduser(str(d).strip())
-        if d and Path(d).is_dir():
-            add_dirs.append(d)
+    add_dirs = _clean_dirs(data.get("add_dirs"))
 
     cfg = load_config()
     if await http_json(f"http://127.0.0.1:{cfg['proxy_port']}/v1/models") is None:
@@ -806,6 +992,9 @@ async def api_claude(request):
         return resp
 
 
+# ============================================================================
+# 5. TERMINAL, SKILLS & FILES / terminale, comandi, file
+# ============================================================================
 # ------------------------------------------- terminale embeddato (PTY via WS)
 # La tab "Terminale" del pannello apre una shell interattiva nella cartella
 # della chat. Un PTY (os.forkpty) collega una shell zsh al WebSocket: i tasti
@@ -824,6 +1013,8 @@ async def api_term(request):
     # token uguale all'header CSRF (origine comunque localhost-only)
     if request.query.get("csrf") != "ccllrun-studio":
         raise web.HTTPForbidden(text="missing csrf token")
+    if not HAS_PTY:
+        raise web.HTTPNotImplemented(text="terminale non disponibile su questa piattaforma (serve un sistema POSIX)")
     ws = web.WebSocketResponse(heartbeat=30)
     await ws.prepare(request)
 
@@ -843,7 +1034,7 @@ async def api_term(request):
             os.chdir(cwd)
         except OSError:
             pass
-        shell = os.environ.get("SHELL", "/bin/zsh")
+        shell = os.environ.get("SHELL") or ("/bin/zsh" if IS_MAC else "/bin/bash")
         os.execvp(shell, [shell, "-i"])
         os._exit(127)                  # execvp non torna; per sicurezza
 
@@ -1036,6 +1227,9 @@ async def api_skills(request):
     return web.json_response({"ok": True, "skills": items})
 
 
+# ============================================================================
+# 6. WEB RESEARCH / ricerca web
+# ============================================================================
 # ----------------------------------------------------------- web research
 class SearchHTMLParser(HTMLParser):
     def __init__(self):
@@ -1179,7 +1373,13 @@ async def api_research_fetch(request):
                               "text": text[:12000], "chars": len(text)})
 
 
+# ============================================================================
+# 7. MODELS / modelli locali e download da Hugging Face
+# ============================================================================
 # -------------------------------------------------------- Hugging Face models
+HF_HEADERS = {"User-Agent": "ccllrun-Studio/0.1"}
+
+
 def safe_repo_id(repo):
     if not re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", repo or ""):
         raise ValueError("repo non valido")
@@ -1233,68 +1433,58 @@ def looks_like_mlx_dir(path):
     return not mlx_dir_error(path)
 
 
-def gguf_is_embedding(path):
-    """Restituisce un motivo se il GGUF è un modello di embedding (non serve la
-    chat: nessun stop token -> loop). Stringa vuota se generativo o non leggibile.
-    Segnale: chiave GGUF '<arch>.pooling_type' presente solo sugli embedding."""
+_PROFILE_CACHE = {}   # (path, mtime_ns, size) -> profile
+
+
+def gguf_profile(path):
+    """GGUF facts via ggufinfo.profile(), cached by (path, mtime, size): the doctor
+    polls /api/status often and must not re-parse a multi-GB header every time.
+    Fatti sul GGUF via ggufinfo, in cache per (path, mtime, size): /api/status e'
+    in polling e non deve rileggere l'header ogni volta."""
+    if not ggufinfo or not path:
+        return {}
     try:
         p = Path(path).expanduser()
-        if not p.is_file():
-            return ""
-        with open(p, "rb") as f:
-            if f.read(4) != b"GGUF":
-                return ""
-            struct.unpack("<I", f.read(4))   # version
-            f.read(8)                        # tensor count
-            n_kv, = struct.unpack("<Q", f.read(8))
-            def rd_str():
-                n, = struct.unpack("<Q", f.read(8)); return f.read(n).decode("utf-8", "replace")
-            def skip_str():
-                n, = struct.unpack("<Q", f.read(8)); f.seek(n, 1)
-            def skip_val(t):
-                sizes = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
-                if t in sizes:
-                    f.seek(sizes[t], 1); return
-                if t == 8:
-                    skip_str(); return
-                if t == 9:
-                    et, = struct.unpack("<I", f.read(4)); ln, = struct.unpack("<Q", f.read(8))
-                    for _ in range(ln):
-                        skip_val(et)
-                    return
-                raise ValueError(t)
-            def rd_val(t):
-                if t == 0:  return struct.unpack("<B", f.read(1))[0]
-                if t == 1:  return struct.unpack("<b", f.read(1))[0]
-                if t == 2:  return struct.unpack("<H", f.read(2))[0]
-                if t == 3:  return struct.unpack("<h", f.read(2))[0]
-                if t == 4:  return struct.unpack("<I", f.read(4))[0]
-                if t == 5:  return struct.unpack("<i", f.read(4))[0]
-                if t == 6:  return struct.unpack("<f", f.read(4))[0]
-                if t == 7:  return struct.unpack("<?", f.read(1))[0]
-                if t == 8:  return rd_str()
-                if t == 9:
-                    et, = struct.unpack("<I", f.read(4)); ln, = struct.unpack("<Q", f.read(8))
-                    return [rd_val(et) for _ in range(ln)]
-                if t == 10: return struct.unpack("<Q", f.read(8))[0]
-                if t == 11: return struct.unpack("<q", f.read(8))[0]
-                if t == 12: return struct.unpack("<d", f.read(8))[0]
-                raise ValueError(t)
-            name = ""
-            for _ in range(n_kv):
-                key = rd_str(); t, = struct.unpack("<I", f.read(4))
-                if key.endswith(".pooling_type"):
-                    skip_val(t)
-                    return "è un modello di embedding, non può servire la chat (usalo in embed_gguf)"
-                if key == "general.name":
-                    name = str(rd_val(t))
-                else:
-                    skip_val(t)
-            if "embedding" in name.lower():
-                return "il nome indica un modello di embedding (usalo in embed_gguf)"
-    except Exception:
-        pass
-    return ""
+        st = p.stat()
+    except OSError:
+        return {}
+    if not p.is_file():
+        return {}
+    key = (str(p), st.st_mtime_ns, st.st_size)
+    prof = _PROFILE_CACHE.get(key)
+    if prof is None:
+        prof = ggufinfo.profile(str(p))
+        if len(_PROFILE_CACHE) > 32:
+            _PROFILE_CACHE.clear()
+        _PROFILE_CACHE[key] = prof
+    return prof
+
+
+def gguf_is_embedding(path):
+    """Reason string if the GGUF is an embedding model (no stop token -> chat loops),
+    else "". Motivo se il GGUF e' un modello di embedding (nessuno stop token ->
+    loop in chat), altrimenti stringa vuota."""
+    if not gguf_profile(path).get("embedding"):
+        return ""
+    return "è un modello di embedding, non può servire la chat (usalo in embed_gguf)"
+
+
+def gguf_facts(path):
+    """Info lines (not errors) for the doctor: arch, Qwen4 pre-tokenizer override, MTP.
+    Righe informative (non errori) per il doctor: arch, override pre-tokenizer, MTP."""
+    prof = gguf_profile(path)
+    if not prof.get("ok"):
+        return []
+    facts = []
+    if prof.get("arch"):
+        facts.append(f"arch {prof['arch']}")
+    if prof.get("pretok_override"):
+        pre = prof.get("pre_tokenizer")
+        facts.append(f"{pre.capitalize()}: pre-tokenizer '{pre}' nativo da llama.cpp 1.1.1; "
+                     f"con build precedenti il launcher riprova con l'override {prof['pretok_override']}")
+    if prof.get("mtp_layers", 0) > 0:
+        facts.append(f"MTP disponibile ({prof['mtp_layers']} layer): abilita spec_mtp")
+    return facts
 
 
 def validate_model_config(cfg):
@@ -1307,16 +1497,22 @@ def validate_model_config(cfg):
                 errors.append("embed_batch deve essere maggiore di 0")
         except (TypeError, ValueError):
             errors.append("embed_batch deve essere un numero intero")
+    for key in ("reasoning_effort", "reasoning_effort_small"):
+        val = cfg.get(key)
+        if val not in (None, "") and str(val) not in REASONING_EFFORTS:
+            errors.append(f"{key} deve essere vuoto oppure uno tra: off, low, high, xhigh")
     if backend not in {"llama.cpp", "mlx-lm"}:
         errors.append("backend deve essere llama.cpp oppure mlx-lm")
         return errors
+    if backend == "mlx-lm" and not IS_MAC:
+        errors.append("il backend mlx-lm richiede macOS su Apple Silicon: su questa piattaforma usa llama.cpp")
     if backend == "llama.cpp":
         for key in ("big_gguf", "small_gguf"):
             value = str(cfg.get(key) or "").strip()
             if value and not value.lower().endswith(".gguf"):
                 errors.append(f"{key} deve puntare a un file .gguf")
             elif value:
-                emb = gguf_is_embedding(value)
+                emb = gguf_is_embedding(os.path.expanduser(value))
                 if emb:
                     errors.append(f"{key} {emb}")
     if backend == "mlx-lm":
@@ -1341,7 +1537,7 @@ async def api_models_search(request):
         async with ClientSession(timeout=ClientTimeout(total=20)) as s:
             for query in queries:
                 url = f"https://huggingface.co/api/models?search={quote_plus(query)}&limit={limit}&sort=downloads&direction=-1"
-                async with s.get(url, headers={"User-Agent": "ccllrun-Studio/0.1"}) as r:
+                async with s.get(url, headers=HF_HEADERS) as r:
                     data = await r.json(content_type=None)
                 for m in data if isinstance(data, list) else []:
                     mid = m.get("id") or m.get("modelId")
@@ -1369,7 +1565,7 @@ async def api_models_files(request):
     url = f"https://huggingface.co/api/models/{repo}/tree/main?recursive=1"
     try:
         async with ClientSession(timeout=ClientTimeout(total=25)) as s:
-            async with s.get(url, headers={"User-Agent": "ccllrun-Studio/0.1"}) as r:
+            async with s.get(url, headers=HF_HEADERS) as r:
                 if r.status != 200:
                     return web.json_response({"ok": False, "error": f"Hugging Face HTTP {r.status}"}, status=502)
                 data = await r.json(content_type=None)
@@ -1392,12 +1588,12 @@ async def api_models_info(request):
     repo = safe_repo_id(request.query.get("repo") or "")
     try:
         async with ClientSession(timeout=ClientTimeout(total=20)) as s:
-            async with s.get(f"https://huggingface.co/api/models/{repo}", headers={"User-Agent": "ccllrun-Studio/0.1"}) as r:
+            async with s.get(f"https://huggingface.co/api/models/{repo}", headers=HF_HEADERS) as r:
                 if r.status != 200:
                     return web.json_response({"ok": False, "error": f"Hugging Face HTTP {r.status}"}, status=502)
                 meta = await r.json(content_type=None)
             readme = ""
-            async with s.get(f"https://huggingface.co/{repo}/raw/main/README.md", headers={"User-Agent": "ccllrun-Studio/0.1"}) as r:
+            async with s.get(f"https://huggingface.co/{repo}/raw/main/README.md", headers=HF_HEADERS) as r:
                 if r.status == 200:
                     readme = await r.text(errors="replace")
     except Exception as exc:
@@ -1407,7 +1603,7 @@ async def api_models_info(request):
     try:
         async with ClientSession(timeout=ClientTimeout(total=15)) as s:
             async with s.get(f"https://huggingface.co/api/models?author={quote_plus(author)}&limit=8&sort=downloads&direction=-1",
-                             headers={"User-Agent": "ccllrun-Studio/0.1"}) as r:
+                             headers=HF_HEADERS) as r:
                 data = await r.json(content_type=None)
                 for m in data if isinstance(data, list) else []:
                     mid = m.get("id") or m.get("modelId")
@@ -1431,7 +1627,7 @@ async def download_model_job(job_id, repo, file_path):
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
         async with ClientSession(timeout=ClientTimeout(total=None, sock_connect=20)) as s:
-            async with s.get(url, headers={"User-Agent": "ccllrun-Studio/0.1"}) as r:
+            async with s.get(url, headers=HF_HEADERS) as r:
                 if r.status != 200:
                     raise RuntimeError(f"Hugging Face HTTP {r.status}")
                 total = int(r.headers.get("Content-Length") or 0)
@@ -1482,6 +1678,8 @@ async def api_models_apply(request):
         return web.json_response({"ok": False, "error": "ruolo non valido"}, status=400)
     if fmt not in ("gguf", "mlx"):
         return web.json_response({"ok": False, "error": "formato non valido"}, status=400)
+    if fmt == "mlx" and not IS_MAC:
+        return web.json_response({"ok": False, "error": "MLX disponibile solo su macOS (Apple Silicon): usa un GGUF"}, status=400)
     if fmt == "gguf":
         if not Path(path).is_file():
             return web.json_response({"ok": False, "error": "file non trovato"}, status=400)
@@ -1514,6 +1712,9 @@ async def api_models_apply(request):
     return web.json_response({"ok": True, "config": cfg})
 
 
+# ============================================================================
+# 8. CONFIG, MCP, LOGS, /v1 PROXY / config, MCP, log, proxy /v1
+# ============================================================================
 # -------------------------------------------------------------- config & log
 async def api_config_get(request):
     try:
@@ -1661,6 +1862,9 @@ async def v1_proxy(request):
         return web.json_response({"error": {"message": f"engine non raggiungibile: {exc}"}}, status=502)
 
 
+# ============================================================================
+# 9. PAGES, LIFECYCLE & ROUTES / pagine, ciclo di vita, rotte
+# ============================================================================
 # --------------------------------------------------------------------- pagine
 async def index(request):
     # no-cache: senza Cache-Control la WKWebView applica la cache euristica e
@@ -1686,7 +1890,6 @@ async def autostart_stack(app):
     """All'avvio di Studio avvia lo stack (big+small+proxy) come fa la CLI,
     se la config lo prevede e il proxy non e' gia' su. Non blocca la UI:
     gira in background, lo Stato si aggiorna da solo col polling."""
-    global STACK_STARTED_BY_STUDIO
     cfg = load_config()
     if not cfg.get("studio_autostart", True) or not Path(CCLLRUN_BIN).is_file():
         return

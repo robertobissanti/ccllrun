@@ -33,7 +33,12 @@
     "mcpMissing": "mcp_servers.json aún no existe: al guardar se crea.",
     "mcpEmpty": "Ningún servidor MCP configurado: añade uno con el botón de abajo, o pega el JSON con « { } JSON ».",
     "browseHint": "Las carpetas son las del Mac que ejecuta Studio, no las del dispositivo desde el que te conectas.",
-    "browseSelect": "Seleccionar esta carpeta"
+    "browseSelect": "Seleccionar esta carpeta",
+    "unsaved": "Cambios sin guardar",
+    "optTemplate": "predeterminado de la plantilla",
+    "optInherit": "heredar del grande",
+    "errPort": "El puerto debe ser un entero entre 1 y 65535.",
+    "errUbatch": "El micro-lote debe ser menor o igual que el lote."
   },
   "fields": {
     "backend": [
@@ -120,6 +125,18 @@
       "Presupuesto de razonamiento",
       "Tokens máximos que el modelo puede usar para razonamiento interno antes de responder."
     ],
+    "reasoning_effort": [
+      "Reasoning effort (LLM grande)",
+      "Nivel de razonamiento que se pasa a llama-server (--reasoning off / --reasoning-effort). P. ej. Qwen4 admite xhigh/high/low/off. Vacío = predeterminado de la plantilla. Solo llama.cpp."
+    ],
+    "reasoning_effort_small": [
+      "Reasoning effort (LLM pequeño)",
+      "Igual que arriba, para el LLM pequeño. Vacío = hereda del LLM grande. Solo llama.cpp."
+    ],
+    "spec_mtp": [
+      "Speculative decoding MTP",
+      "Usa la capa MTP integrada en el modelo, si existe (p. ej. Qwen4), para la decodificación especulativa (--spec-type draft-mtp). Ganancia modesta. Solo llama.cpp."
+    ],
     "presence_penalty": [
       "Presence penalty",
       "Reduce repeticiones. Valores demasiado altos pueden empeorar el código."
@@ -129,8 +146,12 @@
       "Cómo leer PDFs: hybrid prueba texto e imágenes; text usa solo texto; image usa imágenes."
     ],
     "mmproj": [
-      "mmproj (visión)",
-      "Archivo projector para modelos con visión. Vacío intenta autodetección; off desactiva la visión."
+      "mmproj LLM grande (visión)",
+      "Proyector de visión del LLM grande. Vacío intenta autodetección; off desactiva la visión."
+    ],
+    "mmproj_small": [
+      "mmproj LLM pequeño (visión)",
+      "Proyector del LLM pequeño, si es distinto. Vacío = sin visión en el pequeño (ahorra memoria). Solo llama.cpp."
     ],
     "embed_gguf": [
       "GGUF embedding",

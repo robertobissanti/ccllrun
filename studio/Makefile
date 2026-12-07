@@ -16,7 +16,7 @@ PYTHON   ?= $$HOME/.ccllrun/venv/bin/python
 
 all: $(BIN)
 
-$(BIN): native/app.cc native/webview.h native/Info.plist native/AppIcon.icns server.py permtool.py web/index.html web/icon.svg web/mark.svg web/vendor/mathjax/tex-svg.js web/vendor/xterm/xterm.js web/lang/it.json web/lang/en.json web/lang/es.json web/lang/fr.json web/lang/de.json web/lang/pt.json ../ccllrun ../proxy.py
+$(BIN): native/app.cc native/webview.h native/Info.plist native/AppIcon.icns server.py permtool.py web/index.html web/icon.svg web/mark.svg web/vendor/mathjax/tex-svg.js web/vendor/xterm/xterm.js web/lang/it.json web/lang/en.json web/lang/es.json web/lang/fr.json web/lang/de.json web/lang/pt.json ../ccllrun ../proxy.py ../ggufinfo.py
 	@mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources/web"
 	clang++ -x objective-c++ -std=c++17 -O2 \
 	    native/app.cc -o "$(BIN)" \
@@ -30,6 +30,7 @@ $(BIN): native/app.cc native/webview.h native/Info.plist native/AppIcon.icns ser
 	cp -R web/lang "$(APP)/Contents/Resources/web/"
 	cp ../ccllrun "$(APP)/Contents/Resources/ccllrun"
 	cp ../proxy.py "$(APP)/Contents/Resources/proxy.py"
+	cp ../ggufinfo.py "$(APP)/Contents/Resources/ggufinfo.py"
 	chmod +x "$(APP)/Contents/Resources/ccllrun"
 	@touch "$(APP)"
 	@echo "✓ $(APP)"

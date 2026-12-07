@@ -63,8 +63,8 @@ Al primo avvio il resto si crea da solo: `~/.ccllrun/`, il venv Python con le di
 
 | Componente | Note | Installazione |
 |---|---|---|
-| macOS Apple Silicon | testato su Darwin 25 (M1 Ultra) | — |
-| **llama.cpp** (`llama-server`) | build recente con Metal; servono `--reasoning-budget`, `--cache-reuse`, `-fa` | `brew install llama.cpp` |
+| macOS Apple Silicon **o Linux** | testato su macOS (M1 Ultra); Linux funziona con il backend llama.cpp (build CUDA/Vulkan/CPU); Windows tramite WSL2. La finestra nativa di Studio è solo macOS, ma `make serve` lo avvia come web app ovunque | — |
+| **llama.cpp** (`llama-server`) | build recente (Metal su macOS); servono `--reasoning-budget`, `--cache-reuse`, `-fa`; Qwen4 richiede ≥ 1.1.0 (arch `qwen4exp`), consigliata 1.1.1 | `brew install llama.cpp` (macOS/Linux) o compilazione dai sorgenti |
 | **Claude Code** (`claude`) | ≥ 2.x | `npm install -g @anthropic-ai/claude-code` |
 | **Python** | ≥ 3.10 con `venv` | `brew install python@3.13` |
 | Xcode CLT (`clang++`) | solo per compilare Studio | `xcode-select --install` |
@@ -92,10 +92,33 @@ ccllrun non impone un unico modello. Ragiona per ruoli: un **LLM grande** per il
 | Ruolo | Modello | Chiave config | Link |
 |---|---|---|---|
 | **LLM grande** | Qwen3.6-35B-A3B, Q4_K_XL, con `mmproj-F32.gguf` per la visione | `big_gguf`, `mmproj` | [unsloth/Qwen3.6-35B-A3B-GGUF](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF) |
+| LLM grande alternativo | **Qwen4-35B-A3B**, Q4_K_M, con `mmproj-Qwen4-35B-A3B-BF16.gguf` — vedi [note Qwen4](#note-qwen4) | `big_gguf`, `mmproj` | [lmstudio-community/Qwen4-35B-A3B-GGUF](https://huggingface.co/lmstudio-community/Qwen4-35B-A3B-GGUF) |
 | LLM grande alternativo | Qwen3.6-27B con MTP, utile per esperimenti di speculative decoding | `big_gguf` | [unsloth/Qwen3.6-27B-MTP-GGUF](https://huggingface.co/unsloth/Qwen3.6-27B-MTP-GGUF) |
 | **LLM piccolo** | history-9b, Q4_K_M | `small_gguf` | [ghost-actual/Qwen3.6-9B-Heretic-History-Q4_K_M-GGUF](https://huggingface.co/ghost-actual/Qwen3.6-9B-Heretic-History-Q4_K_M-GGUF) |
 
-Scarica i `.gguf` e indica i path in `~/.ccllrun/config.json`. Qualsiasi GGUF chat-instruct può essere usato, ma i default sono tarati su un Qwen grande più un modello piccolo e veloce. Se il nome contiene `MTP`, ccllrun attiva da solo lo speculative decoding.
+Scarica i `.gguf` e indica i path in `~/.ccllrun/config.json`. Qualsiasi GGUF chat-instruct può essere usato, ma i default sono tarati su un Qwen grande più un modello piccolo e veloce. Se il nome contiene `MTP` (oppure `spec_mtp` è attivo e il GGUF ha un layer MTP), ccllrun attiva da solo lo speculative decoding.
+
+Prima di avviare un GGUF, ccllrun ne legge l'header con [`ggufinfo.py`](ggufinfo.py) (condiviso da launcher e Studio): rifiuta i modelli di embedding come big/small, usa il sampling consigliato dal modello (`general.sampling.*`) se presente e applica le correzioni di compatibilità note.
+
+#### Note Qwen4
+
+Qwen4 (`general.architecture = qwen4exp`) richiede llama.cpp ≥ 1.1.0 (consigliata 1.1.1); ccllrun gestisce da solo gli spigoli:
+
+- **Pre-tokenizer**: il GGUF dichiara `tokenizer.ggml.pre = "qwen4"`. llama.cpp 1.1.1 lo supporta in modo nativo; la 1.1.0 lo rifiuta (`unknown pre-tokenizer type: 'qwen4'`). ccllrun parte sempre col tokenizer nativo e, solo se il caricamento fallisce con quell'errore (in meno di un secondo, prima dei pesi), riprova una volta con `--override-kv tokenizer.ggml.pre=str:qwen35` (stessa regex BPE e vocabolario; verificato: token id identici). Un tuo `--override-kv tokenizer.ggml.pre=…` in `extra_big_flags` disattiva il nuovo tentativo.
+- **Sampling**: il GGUF consiglia `temp 1.0, top_p 0.95, top_k 20`; ccllrun usa questi al posto del generico `--temp 0.6`. `extra_big_flags` ha comunque la precedenza (es. `--temp 0.3`).
+- **Ragionamento**: il template supporta `reasoning_effort` = `off`/`low`/`high`/`xhigh`. Si imposta con la chiave `reasoning_effort` (`off` diventa `--reasoning off`; ccllrun non invia mai `reasoning_effort=off` da solo, che fa fallire il template con *Conflicting thinking settings*).
+- **MTP**: il modello ha un layer MTP; `spec_mtp: true` attiva `--spec-type draft-mtp`. Il guadagno misurato su M1 Ultra è piccolo (~57,8 vs 56,5 tok/s), quindi è spento di default.
+
+Config minima:
+
+```json
+{
+  "big_gguf": "~/.lmstudio/models/lmstudio-community/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-Q4_K_M.gguf",
+  "mmproj": "~/.lmstudio/models/lmstudio-community/Qwen4-35B-A3B-GGUF/mmproj-Qwen4-35B-A3B-BF16.gguf",
+  "extra_big_flags": "--jinja",
+  "reasoning_effort": ""
+}
+```
 
 ### MLX
 
@@ -165,12 +188,15 @@ Tutto ciò che ccllrun non riconosce viene passato a `claude`.
 | `--cache-reuse <n>` / `--cache-reuse-small <n>` | gap minimo per riusare la KV cache attorno a un buco (default 256) |
 | `--kv <tipo>` | quantizzazione KV cache: `f16` \| `q8_0` \| `q4_0` |
 | `--mmproj <path\|off>` | projector visione (default: autodetect accanto al GGUF big) |
+| `--mmproj-small <path>` | projector visione del small (default: nessuno) |
 | `--parallel <n>` | slot paralleli del big (**divide il contesto per slot**) |
 | `--parallel-small <n>` | slot paralleli del small (default: come il big) |
 | `--pdf-mode <m>` | `text` \| `image` \| `hybrid` |
 | `--port <n>` | porta proxy (default 8765) |
 | `--tool-search` / `--no-tool-search` | attiva/disattiva la tool search (scavalca il `settings.json` globale) |
 | `--subagent-small` / `--no-subagent-small` | con tool search attiva, i subagent girano sul modello small (default: attivo) |
+| `--reasoning-effort <v>` / `--reasoning-effort-small <v>` | `off` \| `low` \| `high` \| `xhigh` (default: quello del template) |
+| `--mtp` / `--no-mtp` | attiva/disattiva lo speculative decoding MTP sul modello grande |
 
 ### Osservare i log da un altro terminale
 
@@ -273,8 +299,12 @@ Precedenza (dal più debole al più forte): **default interni → `~/.ccllrun/co
 | `parallel` | — | `--parallel` | 1 | slot paralleli del big (>1 divide il contesto per slot) |
 | `parallel_small` | — | `--parallel-small` | `""` (= `parallel`) | slot paralleli dello small; tienilo a 1 così ogni richiesta ha tutto `ctx_small` |
 | `reasoning_budget` | — | — | 4096 | token massimi di ragionamento |
+| `reasoning_effort` | — | `--reasoning-effort` | `""` (default del template) | `off` / `low` / `high` / `xhigh`; `off` → `--reasoning off`, gli altri → `--reasoning-effort` (solo llama.cpp) |
+| `reasoning_effort_small` | — | `--reasoning-effort-small` | `""` (= `reasoning_effort`) | idem, per il modello piccolo |
+| `spec_mtp` | — | `--mtp` / `--no-mtp` | `false` | speculative decoding MTP se il GGUF ha un layer MTP (sempre attivo se il nome contiene `MTP`) |
 | `presence_penalty` | — | — | 1.5 | anti-ripetizione (abbassare se il codice esce degradato) |
 | `mmproj` | `ccllrun_MMPROJ` | `--mmproj` | `""` (autodetect) | projector visione; `"off"` per disattivare |
+| `mmproj_small` | `ccllrun_MMPROJ_SMALL` | `--mmproj-small` | `""` | projector visione dell'LLM piccolo; vuoto = niente visione sul piccolo |
 | `pdf_mode` | `ccllrun_PDF_MODE` | `--pdf-mode` | `hybrid` | `text` / `image` / `hybrid` |
 | `proxy_port` | `ccllrun_PROXY_PORT` | `--port` | 8765 | porta del proxy |
 | `big_port` | `ccllrun_BIG_PORT` | — | 8001 | porta llama-server big |
@@ -363,6 +393,8 @@ Dopo ogni modifica ai parametri dei server: `ccllrun stop` e riavvio (o Studio �
 - **Errori `kIOGPUCommandBufferCallbackErrorOutOfMemory`** → contesto troppo grande per la memoria: riduci `ctx_big` e tieni `cc_auto_compact_window` sotto di esso.
 - **I PDF arrivano come `[PDF rimosso]`** → `~/.ccllrun/venv/bin/pip install pymupdf`.
 - **Output ripetitivo o codice degradato** → abbassa `presence_penalty` (1.0 o 0).
+- **`unknown pre-tokenizer type: 'qwen4'`** → llama.cpp è precedente alla 1.1.1: aggiornalo (`brew upgrade llama.cpp`), oppure fuori da ccllrun aggiungi `--override-kv tokenizer.ggml.pre=str:qwen35`.
+- **`Conflicting thinking settings` (HTTP 500)** → qualcosa ha passato `reasoning_effort=off` senza `enable_thinking=false`; usa invece `reasoning_effort: "off"` nella config (diventa `--reasoning off`).
 - **La UI di Studio sembra vecchia** → sidebar → *Ricarica UI*.
 
 ## Roadmap

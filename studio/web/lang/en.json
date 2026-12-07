@@ -33,7 +33,12 @@
     "mcpMissing": "mcp_servers.json does not exist yet: saving creates it.",
     "mcpEmpty": "No MCP servers configured: add one with the button below, or paste the JSON via « { } JSON ».",
     "browseHint": "Folders are those of the Mac running Studio, not of the device you are connecting from.",
-    "browseSelect": "Select this folder"
+    "browseSelect": "Select this folder",
+    "unsaved": "Unsaved changes",
+    "optTemplate": "template default",
+    "optInherit": "inherit from large",
+    "errPort": "The port must be an integer between 1 and 65535.",
+    "errUbatch": "The micro-batch must be less than or equal to the batch."
   },
   "fields": {
     "backend": [
@@ -120,6 +125,18 @@
       "Reasoning budget",
       "Maximum tokens the model may use for internal reasoning before answering."
     ],
+    "reasoning_effort": [
+      "Reasoning effort (large LLM)",
+      "Reasoning level passed to llama-server (--reasoning off / --reasoning-effort). E.g. Qwen4 supports xhigh/high/low/off. Empty = template default. llama.cpp only."
+    ],
+    "reasoning_effort_small": [
+      "Reasoning effort (small LLM)",
+      "Same as above, for the small LLM. Empty = inherit from the large LLM. llama.cpp only."
+    ],
+    "spec_mtp": [
+      "Speculative decoding MTP",
+      "Uses the model's built-in MTP layer, if present (e.g. Qwen4), for speculative decoding (--spec-type draft-mtp). Small gain. llama.cpp only."
+    ],
     "presence_penalty": [
       "Presence penalty",
       "Reduces repetitions. Too high can make code worse."
@@ -129,8 +146,12 @@
       "How to read PDFs: hybrid tries text and images; text uses text only; image uses images."
     ],
     "mmproj": [
-      "mmproj (vision)",
-      "Projector file for vision models. Empty tries autodetect; off disables vision."
+      "Large LLM mmproj (vision)",
+      "Vision projector for the large LLM. Empty tries autodetect; off disables vision."
+    ],
+    "mmproj_small": [
+      "Small LLM mmproj (vision)",
+      "Projector for the small LLM, if different. Empty = no vision on the small (saves memory). llama.cpp only."
     ],
     "embed_gguf": [
       "GGUF embedding",

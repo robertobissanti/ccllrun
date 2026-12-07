@@ -33,7 +33,12 @@
     "mcpMissing": "mcp_servers.json n'existe pas encore : l'enregistrement le crée.",
     "mcpEmpty": "Aucun serveur MCP configuré : ajoutez-en un avec le bouton ci-dessous, ou collez le JSON via « { } JSON ».",
     "browseHint": "Les dossiers sont ceux du Mac exécutant Studio, pas ceux de l'appareil depuis lequel vous vous connectez.",
-    "browseSelect": "Sélectionner ce dossier"
+    "browseSelect": "Sélectionner ce dossier",
+    "unsaved": "Modifications non enregistrées",
+    "optTemplate": "défaut du modèle de prompt",
+    "optInherit": "hérite du grand",
+    "errPort": "Le port doit être un entier entre 1 et 65535.",
+    "errUbatch": "Le micro-batch doit être inférieur ou égal au batch."
   },
   "fields": {
     "backend": [
@@ -120,6 +125,18 @@
       "Budget reasoning",
       "Tokens maximum que le modèle peut utiliser pour le raisonnement interne avant de répondre."
     ],
+    "reasoning_effort": [
+      "Reasoning effort (grand LLM)",
+      "Niveau de raisonnement transmis à llama-server (--reasoning off / --reasoning-effort). Ex. Qwen4 gère xhigh/high/low/off. Vide = défaut du modèle de prompt. llama.cpp uniquement."
+    ],
+    "reasoning_effort_small": [
+      "Reasoning effort (petit LLM)",
+      "Comme ci-dessus, pour le petit LLM. Vide = hérite du grand LLM. llama.cpp uniquement."
+    ],
+    "spec_mtp": [
+      "Speculative decoding MTP",
+      "Utilise la couche MTP intégrée au modèle, si présente (ex. Qwen4), pour le décodage spéculatif (--spec-type draft-mtp). Gain modeste. llama.cpp uniquement."
+    ],
     "presence_penalty": [
       "Presence penalty",
       "Réduit les répétitions. Des valeurs trop hautes peuvent dégrader le code."
@@ -129,8 +146,12 @@
       "Lecture des PDF: hybrid essaie texte et images; text utilise seulement le texte; image utilise les images."
     ],
     "mmproj": [
-      "mmproj (vision)",
-      "Fichier projector pour modèles avec vision. Vide tente l’autodétection; off désactive la vision."
+      "mmproj grand LLM (vision)",
+      "Projecteur de vision du grand LLM. Vide = détection auto ; off désactive la vision."
+    ],
+    "mmproj_small": [
+      "mmproj petit LLM (vision)",
+      "Projecteur du petit LLM, s'il est différent. Vide = pas de vision sur le petit (économise la mémoire). llama.cpp uniquement."
     ],
     "embed_gguf": [
       "GGUF embedding",

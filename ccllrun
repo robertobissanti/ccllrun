@@ -1,21 +1,34 @@
 #!/usr/bin/env bash
-# ccllrun — run Claude Code on local llama-server instances through an Anthropic-to-OpenAI proxy.
+# ccllrun — run Claude Code on local llama-server / mlx_lm instances through an
+# Anthropic-to-OpenAI proxy.
+# ccllrun — fa girare Claude Code su istanze locali di llama-server / mlx_lm tramite
+# un proxy Anthropic -> OpenAI.
 #
-# Configuration precedence, from weakest to strongest:
-#   1. built-in defaults
+# Configuration precedence, weakest to strongest / precedenza della configurazione:
+#   1. built-in defaults / default interni
 #   2. JSON config (~/.ccllrun/config.json, or --config <file>)
-#   3. ccllrun_* environment variables
-#   4. CLI flags (see --help-ccllrun)
+#   3. ccllrun_* environment variables / variabili d'ambiente
+#   4. CLI flags (see --help-ccllrun) / flag da riga di comando
 #
 # Unknown arguments are passed through to `claude`.
+# Gli argomenti sconosciuti vengono passati a `claude`.
+#
+# Portable: macOS (bash 3.2 ok) and Linux; Windows via WSL. The MLX backend is
+# Apple Silicon only.
+# Portabile: macOS (ok con bash 3.2) e Linux; Windows tramite WSL. Il backend MLX
+# funziona solo su Apple Silicon.
 
 set -u
 
+# =====================================================================
+# 1. DEFAULTS / DEFAULT
+# =====================================================================
+# NB: defaults live in 3 places (here, studio/server.py DEFAULTS, studio/web/index.html).
+# NB: i default vivono in 3 posti (qui, DEFAULTS di studio/server.py, index.html).
 CC_DIR="$HOME/.ccllrun"
 VENV="$CC_DIR/venv"
 CONFIG_FILE="$CC_DIR/config.json"
 
-# ---------- defaults ----------
 PORT=8765
 BACKEND="llama.cpp"
 LLAMA_BIN="llama-server"
@@ -27,8 +40,8 @@ BIG_GGUF="$HOME/.lmstudio/models/unsloth/Qwen3.6-35B-A3B-GGUF/Qwen3.6-35B-A3B-UD
 SMALL_GGUF="$HOME/.lmstudio/models/ghost-actual/Qwen3.6-9B-Heretic-History-Q4_K_M-GGUF/history-9b-Q4_K_M.gguf"
 EMBED_GGUF=""           # Empty disables embeddings; an embedding GGUF enables /v1/embeddings.
 MODEL_EMBED="embed"     # Public alias for the embedding model.
-KB_DIR=""               # Optional global knowledge-base directory passed to Claude Code with --add-dir.
-EMBED_BATCH=8192        # Physical embedding batch size; must cover the longest indexed chunks.
+KB_DIR=""               # Optional knowledge-base directory passed to Claude Code (--add-dir).
+EMBED_BATCH=8192        # Physical embedding batch size; must cover the longest chunks.
 BIG_MLX=""
 SMALL_MLX=""
 MODEL_BIG="qwen-big"
@@ -37,55 +50,57 @@ PDF_MODE="hybrid"
 CTX_BIG=98304
 CTX_SMALL=32768
 BATCH=2048
-BATCH_SMALL=""          # Empty uses BATCH; lower values reduce memory pressure for the small model.
-UBATCH=""               # Prefill micro-batch (-ub); empty uses BATCH. Smaller values reduce peak memory.
-UBATCH_SMALL=""         # Empty uses the small batch size, not the big UBATCH, because -ub must be <= -b.
-CACHE_REUSE=256         # Minimum gap for KV cache reuse around changed blocks (--cache-reuse).
-CACHE_REUSE_SMALL=""    # Empty uses CACHE_REUSE.
-KV_TYPE="q8_0"          # f16 maximizes quality; q8_0 reduces memory use.
+BATCH_SMALL=""          # Empty = BATCH.
+UBATCH=""               # Prefill micro-batch (-ub); empty = BATCH.
+UBATCH_SMALL=""         # Empty = small batch (NOT big UBATCH: llama.cpp needs -ub <= -b).
+CACHE_REUSE=256         # Min gap for KV cache reuse (--cache-reuse).
+CACHE_REUSE_SMALL=""    # Empty = CACHE_REUSE.
+KV_TYPE="q8_0"          # f16 = best quality; q8_0 = less memory.
 NGL=99
 PARALLEL=1
-PARALLEL_SMALL=""       # Empty uses PARALLEL; fewer slots give each small-model request more context.
+PARALLEL_SMALL=""       # Empty = PARALLEL; fewer slots give each small request more context.
 REASONING_BUDGET=4096
+REASONING_EFFORT=""     # "" = template default | off | low | high | xhigh (llama.cpp only).
+REASONING_EFFORT_SMALL="" # Empty = REASONING_EFFORT.
+SPEC_MTP=0              # 1 = speculative decoding with the model's MTP layers (big, llama.cpp).
 PRESENCE_PENALTY=1.5
-MMPROJ=""               # Empty auto-detects mmproj-*.gguf next to BIG_GGUF.
+MMPROJ=""               # Empty = auto-detect mmproj-*.gguf next to BIG_GGUF.
+MMPROJ_SMALL=""         # Small-model projector; empty = no vision on the small (saves memory).
 NO_SMALL=0
-EXTRA_BIG_FLAGS=""      # Extra flags passed as-is to the big llama-server.
-EXTRA_SMALL_FLAGS=""    # Extra flags passed as-is to the small llama-server (e.g. --jinja for tool calling).
-# Maximum Claude Code output. Keep this below CTX_BIG to leave room for prompt
-# context and avoid Metal OOMs in llama-server.
+EXTRA_BIG_FLAGS=""      # Extra flags appended as-is to the big llama-server.
+EXTRA_SMALL_FLAGS=""    # Extra flags appended as-is to the small llama-server (e.g. --jinja).
+# Max Claude Code output; keep below CTX_BIG to leave room for the prompt.
+# Output massimo di Claude Code; tienilo sotto CTX_BIG per lasciare spazio al prompt.
 CC_MAX_OUTPUT_TOKENS=32000
-# Absolute auto-compact threshold. Claude Code hardcodes 200k for non-Anthropic
-# models and ignores CLAUDE_CODE_MAX_CONTEXT_TOKENS; the effective control is
-# CLAUDE_CODE_AUTO_COMPACT_WINDOW. Keep it under CTX_BIG with output headroom so
-# compaction happens before llama-server reaches its context/OOM boundary.
+# Absolute auto-compact threshold (Claude Code ignores CLAUDE_CODE_MAX_CONTEXT_TOKENS
+# for non-Anthropic models; the effective knob is CLAUDE_CODE_AUTO_COMPACT_WINDOW).
+# Soglia assoluta di auto-compact (la leva efficace e' CLAUDE_CODE_AUTO_COMPACT_WINDOW).
 CC_AUTO_COMPACT_WINDOW=115000
-# Tool search (ENABLE_TOOL_SEARCH) sends only a few tools up front and loads the
-# rest on demand. It can reduce prefill cost with many MCP servers, but it is a
-# startup option and depends on proxy support for tool references. Default off.
+# Tool search (ENABLE_TOOL_SEARCH): loads tools on demand. Startup option, default off.
+# Tool search: carica i tool su richiesta. Opzione d'avvio, default off.
 CC_TOOL_SEARCH=0
-# With tool search ON, route Claude Code subagents to the small model
-# (CLAUDE_CODE_SUBAGENT_MODEL) so sub-tasks pay their prefill on the small
-# server and the big model stays light. No effect when tool search is off.
+# With tool search ON, subagents run on the small model (CLAUDE_CODE_SUBAGENT_MODEL).
+# Con tool search attiva i subagent girano sul modello small.
 CC_SUBAGENT_SMALL=1
 
-# ---------- JSON config helpers ----------
-json_get() {  # json_get <file> <key>
-  python3 - "$1" "$2" <<'PY' 2>/dev/null
-import json, sys, os
-try:
-    v = json.load(open(sys.argv[1])).get(sys.argv[2])
-    if isinstance(v, str):
-        v = os.path.expanduser(v)
-    if v is not None:
-        print(v if not isinstance(v, bool) else int(v))
-except Exception:
-    pass
-PY
+# Where this script lives (symlinks resolved without `readlink -f`, which BSD lacks).
+# Dove vive lo script (symlink risolti senza `readlink -f`, assente su BSD).
+resolve_self_dir() {
+  local s="$0" d
+  while [[ -L "$s" ]]; do
+    d="$(cd "$(dirname "$s")" && pwd)"
+    s="$(readlink "$s")"
+    [[ "$s" == /* ]] || s="$d/$s"
+  done
+  (cd "$(dirname "$s")" && pwd)
 }
+SELF_DIR="$(resolve_self_dir)"
+GGUFINFO="$CC_DIR/ggufinfo.py"
 
-# ---------- environment overrides ----------
-apply_env() {
+# =====================================================================
+# 2. CONFIG (JSON -> env -> CLI) / CONFIGURAZIONE
+# =====================================================================
+apply_env() {  # ccllrun_* environment overrides / override da ambiente
   PORT="${ccllrun_PROXY_PORT:-$PORT}"
   BACKEND="${ccllrun_BACKEND:-$BACKEND}"
   LLAMA_BIN="${ccllrun_LLAMA_BIN:-$LLAMA_BIN}"
@@ -102,34 +117,49 @@ apply_env() {
   CTX_BIG="${ccllrun_CTX_BIG:-$CTX_BIG}"
   KV_TYPE="${ccllrun_KV_TYPE:-$KV_TYPE}"
   MMPROJ="${ccllrun_MMPROJ:-$MMPROJ}"
+  MMPROJ_SMALL="${ccllrun_MMPROJ_SMALL:-$MMPROJ_SMALL}"
 }
 
+# One python call for all keys (a call per key is slow, e.g. through pyenv shims).
+# Input pairs are "VAR json_key". An EMPTY or missing value does not override the
+# default (empty = inherit); "~" is expanded, booleans become 1/0.
+# Una sola chiamata python per tutte le chiavi (una per chiave e' lenta, es. con pyenv).
+# Coppie "VAR chiave_json". Un valore VUOTO o assente non sovrascrive il default
+# (vuoto = eredita); "~" viene espanso, i booleani diventano 1/0.
 apply_config() {  # apply_config <file>
-  local f="$1" v
+  local f="$1"
   [[ -f "$f" ]] || return 0
-  for pair in \
+  eval "$(python3 - "$f" \
     "PORT proxy_port" "BACKEND backend" "LLAMA_BIN llama_bin" "MLX_BIN mlx_bin" "BIG_PORT big_port" \
     "SMALL_PORT small_port" "EMBED_PORT embed_port" "BIG_GGUF big_gguf" "SMALL_GGUF small_gguf" \
-    "EMBED_GGUF embed_gguf" "MODEL_EMBED model_embed" "EMBED_BATCH embed_batch" "KB_DIR kb_dir" "BIG_MLX big_mlx" "SMALL_MLX small_mlx" \
-    "MODEL_BIG model_big" "MODEL_SMALL model_small" "PDF_MODE pdf_mode" \
-    "CTX_BIG ctx_big" "CTX_SMALL ctx_small" "BATCH batch" "BATCH_SMALL batch_small" \
+    "EMBED_GGUF embed_gguf" "MODEL_EMBED model_embed" "EMBED_BATCH embed_batch" "KB_DIR kb_dir" \
+    "BIG_MLX big_mlx" "SMALL_MLX small_mlx" "MODEL_BIG model_big" "MODEL_SMALL model_small" \
+    "PDF_MODE pdf_mode" "CTX_BIG ctx_big" "CTX_SMALL ctx_small" "BATCH batch" "BATCH_SMALL batch_small" \
     "UBATCH ubatch" "UBATCH_SMALL ubatch_small" "CACHE_REUSE cache_reuse" "CACHE_REUSE_SMALL cache_reuse_small" \
-    "KV_TYPE kv_type" \
-    "NGL ngl" "PARALLEL parallel" "PARALLEL_SMALL parallel_small" "REASONING_BUDGET reasoning_budget" \
-    "PRESENCE_PENALTY presence_penalty" "MMPROJ mmproj" "NO_SMALL no_small" \
+    "KV_TYPE kv_type" "NGL ngl" "PARALLEL parallel" "PARALLEL_SMALL parallel_small" \
+    "REASONING_BUDGET reasoning_budget" "REASONING_EFFORT reasoning_effort" \
+    "REASONING_EFFORT_SMALL reasoning_effort_small" "SPEC_MTP spec_mtp" \
+    "PRESENCE_PENALTY presence_penalty" "MMPROJ mmproj" "MMPROJ_SMALL mmproj_small" "NO_SMALL no_small" \
     "EXTRA_BIG_FLAGS extra_big_flags" "EXTRA_SMALL_FLAGS extra_small_flags" \
-    "CC_MAX_OUTPUT_TOKENS cc_max_output_tokens" \
-    "CC_AUTO_COMPACT_WINDOW cc_auto_compact_window" "CC_TOOL_SEARCH cc_tool_search" \
-    "CC_SUBAGENT_SMALL cc_subagent_small"
-  do
-    set -- $pair
-    v="$(json_get "$f" "$2")"
-    [[ -n "$v" ]] && printf -v "$1" '%s' "$v"
-  done
-}
-
-set_cli_override() {  # set_cli_override <VAR> <VALUE>
-  printf -v "$1" '%s' "$2"
+    "CC_MAX_OUTPUT_TOKENS cc_max_output_tokens" "CC_AUTO_COMPACT_WINDOW cc_auto_compact_window" \
+    "CC_TOOL_SEARCH cc_tool_search" "CC_SUBAGENT_SMALL cc_subagent_small" <<'PY' 2>/dev/null
+import json, os, shlex, sys
+try:
+    cfg = json.load(open(sys.argv[1]))
+except Exception:
+    raise SystemExit
+for pair in sys.argv[2:]:
+    var, key = pair.split()
+    v = cfg.get(key)
+    if isinstance(v, str):
+        v = os.path.expanduser(v)
+    if v is None or v == "":
+        continue
+    if isinstance(v, bool):
+        v = int(v)
+    print(f"{var}={shlex.quote(str(v))}")
+PY
+)"
 }
 
 usage_ccllrun() {
@@ -138,7 +168,7 @@ ccllrun [opzioni ccllrun] [argomenti claude...]
 
 Opzioni:
   --config <file>        usa un config JSON alternativo
-  --backend <name>       llama.cpp | mlx-lm (default $BACKEND)
+  --backend <name>       llama.cpp | mlx-lm (default $BACKEND; mlx-lm solo Apple Silicon)
   --big-gguf <path>      modello grande
   --small-gguf <path>    modello piccolo ("" per disattivarlo)
   --big-mlx <dir>        cartella MLX grande (backend mlx-lm)
@@ -152,8 +182,14 @@ Opzioni:
   --cache-reuse-small <n> idem per il small (default: stesso del big)
   --kv <tipo>            f16|q8_0|q4_0 per la KV cache (default $KV_TYPE)
   --mmproj <path|off>    projector visione (default: autodetect)
+  --mmproj-small <path>  projector visione del small (default: nessuno)
   --parallel <n>         slot paralleli llama-server big (default $PARALLEL)
   --parallel-small <n>   slot paralleli del small (default: stesso del big, $PARALLEL)
+  --reasoning-effort <v> sforzo di ragionamento del big: off|low|high|xhigh
+                         (default: quello del template; solo llama.cpp)
+  --reasoning-effort-small <v>  idem per il small (default: stesso del big)
+  --mtp / --no-mtp       decoding speculativo con i layer MTP del modello big
+                         (solo se il GGUF ha layer MTP; default: disattivo)
   --pdf-mode <m>         text|image|hybrid (default $PDF_MODE)
   --port <n>             porta proxy (default $PORT)
   --tool-search          attiva la tool search di Claude Code (prefill piu' veloce
@@ -162,19 +198,22 @@ Opzioni:
   --subagent-small       con tool search attiva, i subagent girano sul modello
                          small (default: attivo)
   --no-subagent-small    i subagent ereditano il modello della conversazione
-  stop                   ferma i llama-server
+  servers                avvia solo lo stack (big+small+proxy) ed esce
+  stop                   ferma i server
   logs [big|small|proxy] segui il log indicato (tail -f, default: big)
   --help-ccllrun         questo aiuto
 
 Config JSON ($CONFIG_FILE), chiavi: backend, big_gguf, small_gguf, big_mlx, small_mlx, ctx_big, ctx_small,
-batch, batch_small, ubatch, ubatch_small, cache_reuse, cache_reuse_small, kv_type, ngl, parallel, parallel_small, reasoning_budget, presence_penalty, mmproj,
-pdf_mode, proxy_port, big_port, small_port, embed_port, embed_gguf, model_embed, kb_dir, model_big, model_small,
+batch, batch_small, ubatch, ubatch_small, cache_reuse, cache_reuse_small, kv_type, ngl, parallel, parallel_small,
+reasoning_budget, reasoning_effort, reasoning_effort_small, spec_mtp, presence_penalty, mmproj, mmproj_small,
+pdf_mode, proxy_port, big_port, small_port, embed_port, embed_gguf, model_embed, embed_batch, kb_dir, model_big, model_small,
 no_small, extra_big_flags, extra_small_flags, llama_bin, mlx_bin, cc_auto_compact_window,
 cc_max_output_tokens, cc_tool_search, cc_subagent_small.
 EOF
 }
 
-# ---------- argument parsing: consume ccllrun flags, pass everything else to claude ----------
+# Parse: consume ccllrun flags, pass everything else to claude.
+# Parsing: consuma i flag ccllrun, passa il resto a claude.
 CLAUDE_ARGS=()
 CLI_OVERRIDES=()
 while [[ $# -gt 0 ]]; do
@@ -194,8 +233,13 @@ while [[ $# -gt 0 ]]; do
     --cache-reuse-small) CLI_OVERRIDES+=("CACHE_REUSE_SMALL=$2"); shift 2 ;;
     --kv)            CLI_OVERRIDES+=("KV_TYPE=$2"); shift 2 ;;
     --mmproj)        CLI_OVERRIDES+=("MMPROJ=$2"); shift 2 ;;
+    --mmproj-small)  CLI_OVERRIDES+=("MMPROJ_SMALL=$2"); shift 2 ;;
     --parallel)      CLI_OVERRIDES+=("PARALLEL=$2"); shift 2 ;;
     --parallel-small) CLI_OVERRIDES+=("PARALLEL_SMALL=$2"); shift 2 ;;
+    --reasoning-effort) CLI_OVERRIDES+=("REASONING_EFFORT=$2"); shift 2 ;;
+    --reasoning-effort-small) CLI_OVERRIDES+=("REASONING_EFFORT_SMALL=$2"); shift 2 ;;
+    --mtp)           CLI_OVERRIDES+=("SPEC_MTP=1"); shift ;;
+    --no-mtp)        CLI_OVERRIDES+=("SPEC_MTP=0"); shift ;;
     --pdf-mode)      CLI_OVERRIDES+=("PDF_MODE=$2"); shift 2 ;;
     --port)          CLI_OVERRIDES+=("PORT=$2"); shift 2 ;;
     --tool-search)   CLI_OVERRIDES+=("CC_TOOL_SEARCH=1"); shift ;;
@@ -207,7 +251,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# ---------- logs do not need config, so handle them before startup ----------
+# Logs need no config: handle them first. / I log non richiedono config.
 if [[ "${CLAUDE_ARGS[0]:-}" == "logs" ]]; then
   case "${CLAUDE_ARGS[1]:-big}" in
     big)   exec tail -f "$CC_DIR/llama-big.log" ;;
@@ -220,75 +264,176 @@ fi
 apply_config "$CONFIG_FILE"
 apply_env
 for ov in ${CLI_OVERRIDES[@]+"${CLI_OVERRIDES[@]}"}; do
-  set_cli_override "${ov%%=*}" "${ov#*=}"
+  printf -v "${ov%%=*}" '%s' "${ov#*=}"
 done
 
-# ---------- pass-through commands / stop ----------
-case "${CLAUDE_ARGS[0]:-}" in
-  --version|-v|--help|-h|doctor|mcp|config|update|install|migrate-installer|setup-token)
-    exec claude "${CLAUDE_ARGS[@]}" ;;
-  stop)
-    for f in "$CC_DIR"/llama-*.pid "$CC_DIR"/proxy.pid; do
-      [[ -f "$f" ]] && kill "$(cat "$f")" 2>/dev/null
-      rm -f "$f"
-    done
-    for p in "$BIG_PORT" "$SMALL_PORT" "$EMBED_PORT" "$PORT"; do
-      for pid in $(/usr/sbin/lsof -ti "tcp:$p" -sTCP:LISTEN 2>/dev/null); do
-        kill "$pid" 2>/dev/null
-      done
-    done
-    echo "[ccllrun] server fermati."
-    exit 0 ;;
-esac
+# =====================================================================
+# 3. HELPERS / FUNZIONI DI SUPPORTO
+# =====================================================================
+OS_NAME="$(uname -s 2>/dev/null || echo unknown)"   # Darwin | Linux
+OS_ARCH="$(uname -m 2>/dev/null || echo unknown)"   # arm64 | x86_64 | aarch64
 
-# "servers" starts big+small+proxy in the background and exits; Studio uses this.
-SERVERS_ONLY=0
-[[ "${CLAUDE_ARGS[0]:-}" == "servers" ]] && SERVERS_ONLY=1
-
-if ! grep -q 'CLAUDE_CODE_ATTRIBUTION_HEADER' "$HOME/.claude/settings.json" 2>/dev/null; then
-  echo "[ccllrun] ATTENZIONE: aggiungi \"CLAUDE_CODE_ATTRIBUTION_HEADER\": \"0\" in env di ~/.claude/settings.json" >&2
-fi
-
-http_code() {  # http_code <url>
-  curl -s -o /dev/null -w '%{http_code}' "$1" 2>/dev/null
-}
-health() { http_code "http://127.0.0.1:$1/health"; }
-openai_health() { http_code "http://127.0.0.1:$1/v1/models"; }
-proxy_health() { http_code "http://127.0.0.1:$PORT/v1/models"; }
-model_health() {  # model_health <port>
-  if [[ "$BACKEND" == "mlx-lm" ]]; then
-    openai_health "$1"
-  else
-    health "$1"
+# PIDs listening on a TCP port: lsof, else ss, else fuser.
+# PID in ascolto su una porta TCP: lsof, altrimenti ss, altrimenti fuser.
+port_pids() {  # port_pids <port>
+  if command -v lsof >/dev/null 2>&1; then
+    lsof -ti "tcp:$1" -sTCP:LISTEN 2>/dev/null
+  elif command -v ss >/dev/null 2>&1; then
+    ss -ltnpH "sport = :$1" 2>/dev/null | sed -n 's/.*pid=\([0-9][0-9]*\).*/\1/p'
+  elif command -v fuser >/dev/null 2>&1; then
+    fuser -n tcp "$1" 2>/dev/null | tr -s ' ' '\n' | grep -E '^[0-9]+$'
   fi
 }
-# Le due wait_* stampano un heartbeat ogni 30s: tiene vivo il timeout di
-# inattivita' di Studio (che interrompe solo se il processo tace) e mostra
-# il progresso del caricamento nella UI.
-wait_health() {  # wait_health <port> [attempts]
-  local port="$1" attempts="${2:-600}" n
+
+# True if a PID looks like one of our stack processes (never kill foreign services).
+# Vero se il PID sembra un processo dello stack (mai uccidere servizi estranei).
+is_stack_pid() {  # is_stack_pid <pid>
+  local cmd
+  cmd="$(ps -o command= -p "$1" 2>/dev/null)" || return 1
+  case "$cmd" in
+    *llama-server*|*"$LLAMA_BIN"*|*mlx_lm*|*"$MLX_BIN"*|*proxy.py*) return 0 ;;
+  esac
+  return 1
+}
+
+# Signal stack processes listening on the stack ports; warn about foreign listeners.
+# Segnala i processi dello stack in ascolto sulle porte; avvisa per quelli estranei.
+kill_stack_ports() {  # kill_stack_ports [signal]
+  local sig="${1:-TERM}" p pid
+  for p in "$BIG_PORT" "$SMALL_PORT" "$EMBED_PORT" "$PORT"; do
+    for pid in $(port_pids "$p"); do
+      if is_stack_pid "$pid"; then
+        kill "-$sig" "$pid" 2>/dev/null
+      elif [[ "$sig" == "TERM" ]]; then
+        echo "[ccllrun] porta :$p occupata da un processo estraneo (pid $pid), non lo tocco" >&2
+      fi
+    done
+  done
+}
+
+# Kill via pidfiles (and remove them). / Uccide via pidfile (e li rimuove).
+kill_stack_pidfiles() {
+  local f
+  for f in "$CC_DIR"/llama-*.pid "$CC_DIR"/proxy.pid; do
+    [[ -f "$f" ]] && kill "$(cat "$f")" 2>/dev/null
+    rm -f "$f"
+  done
+}
+
+# Leftover "ccllrun servers" / proxy.py processes, excluding this script, all its
+# ancestors (e.g. a `bash -c "... ccllrun servers"` wrapper, Studio, a terminal) and all
+# its descendants (our own subshells share the same command line). Shell `-c` wrappers
+# (e.g. `zsh -c "... ccllrun servers ..."` and their forked subshells) are never ours.
+# Processi "ccllrun servers" / proxy.py residui, esclusi questo script, tutti i suoi
+# antenati (es. un wrapper `bash -c "... ccllrun servers"`, Studio, un terminale) e
+# tutti i suoi discendenti (le nostre subshell hanno la stessa riga di comando). I wrapper
+# di shell `-c` (es. `zsh -c "... ccllrun servers ..."` e le loro subshell) non sono nostri.
+stack_procs() {  # stack_procs [signal]  -> with signal: kills them; without: returns 0 if any
+  local sig="${1:-}" pid found=1
+  for pid in $(ps -axo pid=,ppid=,command= 2>/dev/null | awk -v self="$$" -v proxy="$CC_DIR/proxy.py" '
+      { pp[$1] = $2; c = $0; sub(/^[ \t]*[0-9]+[ \t]+[0-9]+[ \t]+/, "", c); cmd[$1] = c; ids[NR] = $1 }
+      END {
+        a = self; while ((a in pp) && a > 1) { skip[a] = 1; a = pp[a] }   # self + ancestors
+        for (i = 1; i <= NR; i++) {
+          x = ids[i]; if (x in skip) continue
+          y = pp[x]; mine = 0                                              # descendant of self?
+          while ((y in pp) && y > 1) { if (y == self) { mine = 1; break }; y = pp[y] }
+          if (mine) continue
+          c = cmd[x]
+          if (c ~ /(^|[ \t])-[a-zA-Z]*c[a-zA-Z]*([ \t]|$)/) continue          # sh -c "..." wrapper
+          if (index(c, "ccllrun servers") || index(c, proxy)) print x
+        }
+      }'); do
+    found=0
+    [[ -n "$sig" ]] && kill "-$sig" "$pid" 2>/dev/null
+  done
+  return $found
+}
+
+stack_has_residue() {
+  local f p
+  for f in "$CC_DIR"/llama-*.pid "$CC_DIR"/proxy.pid; do
+    [[ -f "$f" ]] && return 0
+  done
+  for p in "$BIG_PORT" "$SMALL_PORT" "$EMBED_PORT" "$PORT"; do
+    [[ -n "$(port_pids "$p")" ]] && return 0
+  done
+  stack_procs
+}
+
+cleanup_stack() {
+  kill_stack_pidfiles
+  stack_procs TERM
+  kill_stack_ports TERM
+  sleep 1
+  stack_procs KILL
+  kill_stack_ports KILL
+}
+
+http_code() { curl -s -o /dev/null -w '%{http_code}' "$1" 2>/dev/null; }  # http_code <url>
+health()        { http_code "http://127.0.0.1:$1/health"; }     # llama-server
+openai_health() { http_code "http://127.0.0.1:$1/v1/models"; }  # mlx_lm.server / proxy
+proxy_health()  { http_code "http://127.0.0.1:$PORT/v1/models"; }
+model_health() {  # model_health <port> : probe depends on the backend / dipende dal backend
+  if [[ "$BACKEND" == "mlx-lm" ]]; then openai_health "$1"; else health "$1"; fi
+}
+
+# Waits and prints a heartbeat every 30s: it keeps Studio's inactivity timeout alive
+# (it only aborts when the process is silent) and shows model-load progress in the UI.
+# Attende e stampa un heartbeat ogni 30s: tiene vivo il timeout di inattivita' di
+# Studio (che interrompe solo se il processo tace) e mostra il progresso del caricamento.
+wait_up() {  # wait_up <port> <probe-fn> [attempts] [pid]
+  local port="$1" probe="$2" attempts="${3:-600}" pid="${4:-}" n
   for n in $(seq 1 "$attempts"); do
-    [[ "$(health "$port")" == "200" ]] && return 0
+    [[ "$("$probe" "$port")" == "200" ]] && return 0
+    # Stop early if the server already died. / Esce subito se il server e' gia' morto.
+    [[ -n "$pid" ]] && ! kill -0 "$pid" 2>/dev/null && return 1
     (( n % 30 == 0 )) && echo "[ccllrun] attendo il modello su :$port... (${n}s)"
     sleep 1
   done
   return 1
 }
-wait_openai_health() {  # wait_openai_health <port> [attempts]
-  local port="$1" attempts="${2:-600}" n
-  for n in $(seq 1 "$attempts"); do
-    [[ "$(openai_health "$port")" == "200" ]] && return 0
-    (( n % 30 == 0 )) && echo "[ccllrun] attendo il modello su :$port... (${n}s)"
-    sleep 1
-  done
-  return 1
+
+# Start a server in the background, record its pid, wait until it is healthy.
+# Avvia un server in background, salva il pid, attende che sia sano.
+# If PRETOK_FLAGS is set and this llama.cpp rejects the GGUF's pre-tokenizer, retry once
+# with the override (fails in <1s, before the weights load). Newer builds load natively.
+# Se PRETOK_FLAGS e' impostato e questo llama.cpp rifiuta il pre-tokenizer del GGUF,
+# riprova una volta con l'override (fallisce in <1s). Le build recenti caricano da sole.
+start_server() {  # start_server <big|small|embed> <label> <port> <probe-fn> <cmd...>
+  local tag="$1" label="$2" port="$3" probe="$4" log off=1 pid
+  shift 4
+  log="$CC_DIR/llama-$tag.log"
+  [[ -f "$log" ]] && off=$(( $(wc -c < "$log") + 1 ))
+  nohup "$@" >> "$log" 2>&1 &
+  pid=$!
+  echo "$pid" > "$CC_DIR/llama-$tag.pid"
+  if ! wait_up "$port" "$probe" 600 "$pid"; then
+    if [[ -n "${PRETOK_FLAGS[*]+x}" ]] && tail -c +"$off" "$log" | grep -q "unknown pre-tokenizer type"; then
+      echo "[ccllrun] $label: pre-tokenizer '$GGUF_PRE_TOKENIZER' non supportato da questo llama.cpp, riprovo con '$GGUF_PRETOK_OVERRIDE' (override-kv)."
+      local retry=("${PRETOK_FLAGS[@]}")
+      PRETOK_FLAGS=()
+      start_server "$tag" "$label" "$port" "$probe" "$@" "${retry[@]}"
+      return
+    fi
+    echo "[ccllrun] $label non pronto, vedi $log" >&2
+    exit 1
+  fi
+  PRETOK_FLAGS=()
 }
+
+is_true() { [[ "$1" == "1" || "$1" == "true" ]]; }
+
+# Probe the model servers and the proxy. / Verifica server dei modelli e proxy.
 verify_stack_ready() {
   [[ "$(model_health "$BIG_PORT")" == "200" ]] || return 1
   [[ -z "$SMALL_UPSTREAM" || "$(model_health "$SMALL_PORT")" == "200" ]] || return 1
   [[ -z "$EMBED_UPSTREAM" || "$(health "$EMBED_PORT")" == "200" ]] || return 1
   [[ "$(proxy_health)" == "200" ]] || return 1
 }
+
+# Which optional upstreams exist. The small model is skipped when it equals the big.
+# Quali upstream opzionali esistono. Il small e' saltato se coincide col big.
 configure_upstreams() {
   SMALL_UPSTREAM=""
   if [[ "$BACKEND" == "mlx-lm" ]]; then
@@ -296,57 +441,73 @@ configure_upstreams() {
   else
     [[ "$NO_SMALL" != "1" && -n "$SMALL_GGUF" && "$SMALL_GGUF" != "$BIG_GGUF" ]] && SMALL_UPSTREAM="http://127.0.0.1:$SMALL_PORT"
   fi
-
+  # Embedding slot is llama.cpp-only. / Lo slot embedding e' solo llama.cpp.
   EMBED_UPSTREAM=""
   [[ "$BACKEND" != "mlx-lm" && -n "$EMBED_GGUF" ]] && EMBED_UPSTREAM="http://127.0.0.1:$EMBED_PORT"
 }
-stack_has_residue() {
-  local f p pid cmd
-  for f in "$CC_DIR"/llama-*.pid "$CC_DIR"/proxy.pid; do
-    [[ -f "$f" ]] && return 0
-  done
-  for p in "$BIG_PORT" "$SMALL_PORT" "$EMBED_PORT" "$PORT"; do
-    [[ -n "$(/usr/sbin/lsof -ti "tcp:$p" -sTCP:LISTEN 2>/dev/null)" ]] && return 0
-  done
-  while read -r pid cmd; do
-    [[ -n "$pid" && "$pid" != "$$" && "$pid" != "$PPID" ]] || continue
-    case "$cmd" in
-      *"ccllrun servers"*|*"$CC_DIR/proxy.py"*) return 0 ;;
-    esac
-  done < <(ps -axo pid=,command=)
-  return 1
+
+# Reads GGUF metadata via ggufinfo.py into GGUF_* variables (empty = unknown).
+# Legge i metadati GGUF via ggufinfo.py nelle variabili GGUF_* (vuoto = ignoto).
+GGUF_VARS="OK ARCH NAME EMBEDDING PRE_TOKENIZER PRETOK_OVERRIDE TEMP TOP_P TOP_K MIN_P MTP_LAYERS CONTEXT_LENGTH CHAT_TEMPLATE"
+gguf_load() {  # gguf_load <path>
+  local v
+  for v in $GGUF_VARS; do printf -v "GGUF_$v" '%s' ""; done
+  [[ -f "$GGUFINFO" ]] || return 0
+  eval "$(python3 "$GGUFINFO" env "$1" 2>/dev/null)"
 }
-cleanup_stack() {
-  local f p pid
-  for f in "$CC_DIR"/llama-*.pid "$CC_DIR"/proxy.pid; do
-    [[ -f "$f" ]] && kill "$(cat "$f")" 2>/dev/null
-    rm -f "$f"
-  done
-  while read -r pid cmd; do
-    [[ -n "$pid" && "$pid" != "$$" && "$pid" != "$PPID" ]] || continue
-    case "$cmd" in
-      *"ccllrun servers"*|*"$CC_DIR/proxy.py"*) kill "$pid" 2>/dev/null ;;
-    esac
-  done < <(ps -axo pid=,command=)
-  for p in "$BIG_PORT" "$SMALL_PORT" "$EMBED_PORT" "$PORT"; do
-    for pid in $(/usr/sbin/lsof -ti "tcp:$p" -sTCP:LISTEN 2>/dev/null); do
-      kill "$pid" 2>/dev/null
-    done
-  done
-  sleep 1
-  while read -r pid cmd; do
-    [[ -n "$pid" && "$pid" != "$$" && "$pid" != "$PPID" ]] || continue
-    case "$cmd" in
-      *"ccllrun servers"*|*"$CC_DIR/proxy.py"*) kill -9 "$pid" 2>/dev/null ;;
-    esac
-  done < <(ps -axo pid=,command=)
-  for p in "$BIG_PORT" "$SMALL_PORT" "$EMBED_PORT" "$PORT"; do
-    for pid in $(/usr/sbin/lsof -ti "tcp:$p" -sTCP:LISTEN 2>/dev/null); do
-      kill -9 "$pid" 2>/dev/null
-    done
-  done
+
+# Embedding GGUFs have no stop token: as big/small the chat loops forever. Guard.
+# Un GGUF di embedding non ha stop token: come big/small la chat va in loop. Guardia.
+reject_embedding() {  # reject_embedding <key> <path> : loads GGUF_* and exits on embedding
+  gguf_load "$2"
+  if [[ -n "$GGUF_EMBEDDING" ]]; then
+    echo "[ccllrun] $1 $GGUF_EMBEDDING: $2" >&2
+    echo "[ccllrun] usa un modello generativo per $1 (l'embedding va in embed_gguf)." >&2
+    exit 1
+  fi
 }
-mkdir -p "$CC_DIR"
+
+# Maps reasoning_effort to llama-server flags into REASON_FLAGS.
+# `off` -> `--reasoning off`; NEVER `--reasoning-effort off` (Qwen4 template: HTTP 500).
+# Mappa reasoning_effort sui flag di llama-server in REASON_FLAGS.
+reasoning_flags() {  # reasoning_flags <value> <config-key>
+  REASON_FLAGS=()
+  case "$1" in
+    "")                 ;;
+    off)                REASON_FLAGS=(--reasoning off) ;;
+    low|high|xhigh)     REASON_FLAGS=(--reasoning-effort "$1") ;;
+    *) echo "[ccllrun] $2 non valido: '$1' (ammessi: vuoto, off, low, high, xhigh)" >&2; exit 2 ;;
+  esac
+}
+
+# Prepare the pre-tokenizer fallback, used by start_server only if llama.cpp rejects the
+# native one; skipped if the user set it already (GGUF_* must be loaded).
+# Prepara il fallback del pre-tokenizer, usato da start_server solo se llama.cpp rifiuta
+# quello nativo; saltato se l'utente l'ha gia' impostato.
+PRETOK_FLAGS=()
+pretok_flags() {  # pretok_flags <label> <extra-flags-string>
+  PRETOK_FLAGS=()
+  [[ -n "$GGUF_PRETOK_OVERRIDE" ]] || return 0
+  case " $2 " in *tokenizer.ggml.pre*) return 0 ;; esac
+  PRETOK_FLAGS=(--override-kv "tokenizer.ggml.pre=str:$GGUF_PRETOK_OVERRIDE")
+}
+
+# Explain a missing binary with an install hint per OS. / Spiega un binario mancante.
+require_bin() {  # require_bin <binary> <llama|mlx>
+  command -v "$1" >/dev/null 2>&1 && return 0
+  echo "[ccllrun] eseguibile non trovato: $1" >&2
+  if [[ "$2" == "mlx" ]]; then
+    echo "[ccllrun] installa MLX LM con: pip install mlx-lm (oppure imposta mlx_bin)" >&2
+  elif [[ "$OS_NAME" == "Darwin" ]]; then
+    echo "[ccllrun] installa llama.cpp con: brew install llama.cpp (oppure imposta llama_bin)" >&2
+  else
+    echo "[ccllrun] compila llama.cpp (https://github.com/ggml-org/llama.cpp: cmake -B build && cmake --build build -j) o installalo dal tuo gestore pacchetti, poi imposta llama_bin" >&2
+  fi
+  exit 1
+}
+
+# Validate an MLX model directory; prints the problem, or nothing if it looks fine.
+# Valida una cartella modello MLX; stampa il problema, o niente se va bene.
 mlx_dir_error() {
   python3 - "$1" <<'PY'
 import json, sys
@@ -380,89 +541,71 @@ elif not any(p.glob("*.safetensors")):
 PY
 }
 
-# Print a reason when a GGUF is an embedding model. Embedding models cannot serve
-# chat reliably as big/small because they do not generate normal stop behavior.
-# Empty output means "looks generative". The strongest signal is the
-# "<arch>.pooling_type" GGUF key; the model name is only a fallback.
-gguf_is_embedding() {  # gguf_is_embedding <path> -> prints reason, or empty for generative models
-  python3 - "$1" <<'PY' 2>/dev/null
-import struct, sys
-from pathlib import Path
-p = Path(sys.argv[1]).expanduser()
-if not p.is_file():
-    raise SystemExit  # gestito altrove (GGUF non trovato)
-try:
-    with open(p, "rb") as f:
-        if f.read(4) != b"GGUF":
-            raise SystemExit
-        struct.unpack("<I", f.read(4))  # version
-        f.read(8)                       # tensor count
-        n_kv, = struct.unpack("<Q", f.read(8))
-        def rd_str():
-            n, = struct.unpack("<Q", f.read(8)); return f.read(n).decode("utf-8", "replace")
-        def skip_str():
-            n, = struct.unpack("<Q", f.read(8)); f.seek(n, 1)
-        def skip_val(t):
-            sizes = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
-            if t in sizes:
-                f.seek(sizes[t], 1); return
-            if t == 8:
-                skip_str(); return
-            if t == 9:
-                et, = struct.unpack("<I", f.read(4)); ln, = struct.unpack("<Q", f.read(8))
-                for _ in range(ln):
-                    skip_val(et)
-                return
-            raise ValueError(t)
-        def rd_val(t):
-            if t == 0:  return struct.unpack("<B", f.read(1))[0]
-            if t == 1:  return struct.unpack("<b", f.read(1))[0]
-            if t == 2:  return struct.unpack("<H", f.read(2))[0]
-            if t == 3:  return struct.unpack("<h", f.read(2))[0]
-            if t == 4:  return struct.unpack("<I", f.read(4))[0]
-            if t == 5:  return struct.unpack("<i", f.read(4))[0]
-            if t == 6:  return struct.unpack("<f", f.read(4))[0]
-            if t == 7:  return struct.unpack("<?", f.read(1))[0]
-            if t == 8:  return rd_str()
-            if t == 9:
-                et, = struct.unpack("<I", f.read(4)); ln, = struct.unpack("<Q", f.read(8))
-                return [rd_val(et) for _ in range(ln)]
-            if t == 10: return struct.unpack("<Q", f.read(8))[0]
-            if t == 11: return struct.unpack("<q", f.read(8))[0]
-            if t == 12: return struct.unpack("<d", f.read(8))[0]
-            raise ValueError(t)
-        name = ""
-        for _ in range(n_kv):
-            key = rd_str(); t, = struct.unpack("<I", f.read(4))
-            if key.endswith(".pooling_type"):
-                skip_val(t)
-                print("e' un modello di embedding (pooling_type presente), non puo' servire la chat")
-                raise SystemExit
-            if key == "general.name":
-                name = str(rd_val(t))
-            else:
-                # Do not materialize large metadata arrays such as tokenizer tokens.
-                # They are irrelevant for embedding detection and can make Studio
-                # startup look stuck on huge GGUF files.
-                skip_val(t)
-        if "embedding" in name.lower():
-            print("il nome del modello indica un embedding model, non puo' servire la chat")
-except SystemExit:
-    raise
-except Exception:
-    pass  # parsing fallito: non blocchiamo, lasciamo decidere a llama-server
-PY
-}
+# =====================================================================
+# 4. PASS-THROUGH COMMANDS / STOP / COMANDI DIRETTI
+# =====================================================================
+case "${CLAUDE_ARGS[0]:-}" in
+  --version|-v|--help|-h|doctor|mcp|config|update|install|migrate-installer|setup-token)
+    exec claude "${CLAUDE_ARGS[@]}" ;;
+  stop)
+    kill_stack_pidfiles
+    kill_stack_ports TERM
+    echo "[ccllrun] server fermati."
+    exit 0 ;;
+esac
 
-if [[ "$BACKEND" == "mlx-lm" ]]; then
-  BIG_MLX_ISSUE="$(mlx_dir_error "${BIG_MLX:-}")"
-  if [[ -n "$BIG_MLX_ISSUE" ]]; then
-    echo "[ccllrun] cartella MLX big non valida: $BIG_MLX_ISSUE (${BIG_MLX:-vuota})" >&2
-    exit 1
+# "servers" starts big+small+proxy in the background and exits; Studio uses this.
+# "servers" avvia big+small+proxy in background ed esce; lo usa Studio.
+SERVERS_ONLY=0
+[[ "${CLAUDE_ARGS[0]:-}" == "servers" ]] && SERVERS_ONLY=1
+
+if ! grep -q 'CLAUDE_CODE_ATTRIBUTION_HEADER' "$HOME/.claude/settings.json" 2>/dev/null; then
+  echo "[ccllrun] ATTENZIONE: aggiungi \"CLAUDE_CODE_ATTRIBUTION_HEADER\": \"0\" in env di ~/.claude/settings.json" >&2
+fi
+
+mkdir -p "$CC_DIR"
+
+# Backend sanity / controllo del backend.
+case "$BACKEND" in
+  mlx-lm)
+    if [[ "$OS_NAME" != "Darwin" || ( "$OS_ARCH" != "arm64" && "$OS_ARCH" != "aarch64" ) ]]; then
+      echo "[ccllrun] il backend mlx-lm richiede macOS su Apple Silicon (qui: $OS_NAME/$OS_ARCH). Usa backend llama.cpp." >&2
+      exit 2
+    fi
+    BIG_MLX_ISSUE="$(mlx_dir_error "${BIG_MLX:-}" 2>/dev/null)"
+    if [[ -n "$BIG_MLX_ISSUE" ]]; then
+      echo "[ccllrun] cartella MLX big non valida: $BIG_MLX_ISSUE (${BIG_MLX:-vuota})" >&2
+      exit 1
+    fi ;;
+  llama.cpp)
+    reasoning_flags "$REASONING_EFFORT" reasoning_effort
+    reasoning_flags "${REASONING_EFFORT_SMALL:-$REASONING_EFFORT}" reasoning_effort_small ;;
+  *)
+    echo "[ccllrun] backend non valido: $BACKEND (usa llama.cpp oppure mlx-lm)" >&2
+    exit 2 ;;
+esac
+
+# Bootstrap runtime files from the script directory into ~/.ccllrun so a symlinked
+# install keeps proxy.py / ggufinfo.py in sync with the checkout.
+# Copia i file runtime dalla cartella dello script in ~/.ccllrun, cosi' un'installazione
+# via symlink resta allineata al checkout.
+for f in proxy.py ggufinfo.py; do
+  if [[ -f "$SELF_DIR/$f" ]] && ! cmp -s "$SELF_DIR/$f" "$CC_DIR/$f"; then
+    cp "$SELF_DIR/$f" "$CC_DIR/$f"
+    echo "[ccllrun] $f installato/aggiornato in $CC_DIR"
   fi
-elif [[ "$BACKEND" != "llama.cpp" ]]; then
-  echo "[ccllrun] backend non valido: $BACKEND (usa llama.cpp oppure mlx-lm)" >&2
-  exit 2
+done
+if [[ ! -f "$CC_DIR/proxy.py" ]]; then
+  echo "[ccllrun] manca $CC_DIR/proxy.py (e non trovo proxy.py accanto allo script)" >&2
+  exit 1
+fi
+if [[ ! -f "$GGUFINFO" ]]; then
+  echo "[ccllrun] nota: manca ggufinfo.py, salto la lettura dei metadati GGUF (guardia embedding, sampling, override)" >&2
+fi
+if [[ ! -x "$VENV/bin/python" ]]; then
+  echo "[ccllrun] primo avvio: creo il venv..."
+  python3 -m venv "$VENV" || { echo "[ccllrun] creazione venv fallita (su Debian/Ubuntu: apt install python3-venv)" >&2; exit 1; }
+  "$VENV/bin/pip" install -q --upgrade pip aiohttp pymupdf || exit 1
 fi
 
 configure_upstreams
@@ -475,34 +618,28 @@ if [[ "$SERVERS_ONLY" == "1" ]]; then
   fi
 fi
 
+# =====================================================================
+# 5. MODEL SERVERS / SERVER DEI MODELLI
+# =====================================================================
 if [[ "$BACKEND" == "mlx-lm" ]]; then
   # ---------- big MLX ----------
   if [[ "$(openai_health "$BIG_PORT")" != "200" ]]; then
+    require_bin "$MLX_BIN" mlx
     echo "[ccllrun] avvio $MODEL_BIG MLX su :$BIG_PORT..."
-    nohup "$MLX_BIN" --model "$BIG_MLX" --host 127.0.0.1 --port "$BIG_PORT" \
-      >> "$CC_DIR/llama-big.log" 2>&1 &
-    echo $! > "$CC_DIR/llama-big.pid"
-    if ! wait_openai_health "$BIG_PORT"; then
-      echo "[ccllrun] $MODEL_BIG MLX non pronto, vedi $CC_DIR/llama-big.log" >&2
-      exit 1
-    fi
+    start_server big "$MODEL_BIG MLX" "$BIG_PORT" openai_health \
+      "$MLX_BIN" --model "$BIG_MLX" --host 127.0.0.1 --port "$BIG_PORT"
   fi
 
   # ---------- small MLX ----------
-  if [[ "$NO_SMALL" != "1" && -n "$SMALL_MLX" && "$SMALL_MLX" != "$BIG_MLX" && "$(openai_health "$SMALL_PORT")" != "200" ]]; then
-    SMALL_MLX_ISSUE="$(mlx_dir_error "$SMALL_MLX")"
+  if [[ -n "$SMALL_UPSTREAM" && "$(openai_health "$SMALL_PORT")" != "200" ]]; then
+    SMALL_MLX_ISSUE="$(mlx_dir_error "$SMALL_MLX" 2>/dev/null)"
     if [[ -n "$SMALL_MLX_ISSUE" ]]; then
       echo "[ccllrun] cartella MLX small non valida: $SMALL_MLX_ISSUE ($SMALL_MLX)" >&2
       exit 1
     fi
     echo "[ccllrun] avvio $MODEL_SMALL MLX su :$SMALL_PORT..."
-    nohup "$MLX_BIN" --model "$SMALL_MLX" --host 127.0.0.1 --port "$SMALL_PORT" \
-      >> "$CC_DIR/llama-small.log" 2>&1 &
-    echo $! > "$CC_DIR/llama-small.pid"
-    if ! wait_openai_health "$SMALL_PORT"; then
-      echo "[ccllrun] $MODEL_SMALL MLX non pronto, vedi $CC_DIR/llama-small.log" >&2
-      exit 1
-    fi
+    start_server small "$MODEL_SMALL MLX" "$SMALL_PORT" openai_health \
+      "$MLX_BIN" --model "$SMALL_MLX" --host 127.0.0.1 --port "$SMALL_PORT"
   fi
 else
   # ---------- mmproj auto-detection ----------
@@ -516,126 +653,114 @@ else
 
   # ---------- big llama.cpp ----------
   if [[ "$(health "$BIG_PORT")" != "200" ]]; then
+    require_bin "$LLAMA_BIN" llama
     if [[ ! -f "$BIG_GGUF" ]]; then
       echo "[ccllrun] GGUF non trovato: $BIG_GGUF" >&2
       exit 1
     fi
-    BIG_EMB="$(gguf_is_embedding "$BIG_GGUF")"
-    if [[ -n "$BIG_EMB" ]]; then
-      echo "[ccllrun] big_gguf $BIG_EMB: $BIG_GGUF" >&2
-      echo "[ccllrun] usa un modello generativo per big_gguf (l'embedding va in embed_gguf)." >&2
-      exit 1
-    fi
+    reject_embedding big_gguf "$BIG_GGUF"
+    BIG_EXTRA=(); read -r -d '' -a BIG_EXTRA <<< "$EXTRA_BIG_FLAGS" || true  # all lines / tutte le righe
+
+    # Sampling: GGUF recommended values when present, else the historical defaults.
+    # Sampling: valori consigliati dal GGUF se presenti, altrimenti i default storici.
+    # extra_big_flags comes last, so the user can still override (e.g. --temp 0.3).
+    # extra_big_flags e' in coda, cosi' l'utente puo' ancora scavalcare.
+    S_TEMP="${GGUF_TEMP:-0.6}"; S_TOP_P="${GGUF_TOP_P:-0.95}"
+    S_TOP_K="${GGUF_TOP_K:-20}"; S_MIN_P="${GGUF_MIN_P:-0}"
+
+    # MTP speculative decoding: file name containing MTP (legacy) or spec_mtp=true.
+    # With spec_mtp but no MTP layers in the header: info and skip.
+    # Decoding speculativo MTP: nome file con MTP (storico) o spec_mtp=true. Con spec_mtp
+    # ma senza layer MTP nell'header: info e salto.
     MTP_FLAGS=()
-    case "$(echo "$BIG_GGUF" | tr '[:lower:]' '[:upper:]')" in
-      *MTP*) MTP_FLAGS=(--spec-type draft-mtp --spec-draft-n-max 2) ;;
-    esac
-    echo "[ccllrun] avvio $MODEL_BIG su :$BIG_PORT (ctx=$CTX_BIG kv=$KV_TYPE mmproj=${MMPROJ:-no})..."
-    # Gli array opzionali vanno espansi con ${arr[@]+"${arr[@]}"}: con set -u il
-    # bash 3.2 di macOS (/bin/bash, usato da Studio) tratta l'array vuoto come
-    # variabile non definita e abortisce lo script.
-    # shellcheck disable=SC2086
-    nohup "$LLAMA_BIN" --model "$BIG_GGUF" --alias "$MODEL_BIG" \
-      --temp 0.6 --top-p 0.95 --top-k 20 --min-p 0 \
+    BIG_UPPER="$(echo "$BIG_GGUF" | tr '[:lower:]' '[:upper:]')"
+    if [[ "$BIG_UPPER" == *MTP* ]]; then
+      MTP_FLAGS=(--spec-type draft-mtp --spec-draft-n-max 2)
+    elif is_true "$SPEC_MTP"; then
+      if [[ "${GGUF_MTP_LAYERS:-0}" -gt 0 ]]; then
+        MTP_FLAGS=(--spec-type draft-mtp --spec-draft-n-max 2)
+      else
+        echo "[ccllrun] spec_mtp attivo ma $MODEL_BIG non ha layer MTP: ignorato."
+      fi
+    fi
+    case " $EXTRA_BIG_FLAGS " in *--spec-type*) MTP_FLAGS=() ;; esac
+
+    pretok_flags "$MODEL_BIG" "$EXTRA_BIG_FLAGS"
+    reasoning_flags "$REASONING_EFFORT" reasoning_effort
+
+    echo "[ccllrun] avvio $MODEL_BIG su :$BIG_PORT (ctx=$CTX_BIG kv=$KV_TYPE temp=$S_TEMP mmproj=${MMPROJ:-no}${REASONING_EFFORT:+ reasoning=$REASONING_EFFORT}${MTP_FLAGS[0]:+ mtp=on})..."
+    # Optional arrays are expanded as ${arr[@]+"${arr[@]}"}: with set -u, macOS bash 3.2
+    # (/bin/bash, used by Studio) treats an empty array as unset and aborts.
+    # Gli array opzionali si espandono con ${arr[@]+"${arr[@]}"}: con set -u il bash 3.2
+    # di macOS (usato da Studio) tratta l'array vuoto come non definito e abortisce.
+    start_server big "$MODEL_BIG" "$BIG_PORT" health \
+      "$LLAMA_BIN" --model "$BIG_GGUF" --alias "$MODEL_BIG" \
+      --temp "$S_TEMP" --top-p "$S_TOP_P" --top-k "$S_TOP_K" --min-p "$S_MIN_P" \
       ${MTP_FLAGS[@]+"${MTP_FLAGS[@]}"} ${MMPROJ_FLAGS[@]+"${MMPROJ_FLAGS[@]}"} \
       --ctx-size "$CTX_BIG" -b "$BATCH" -ub "${UBATCH:-$BATCH}" -fa on -ngl "$NGL" \
       --cache-type-k "$KV_TYPE" --cache-type-v "$KV_TYPE" \
       --cache-reuse "$CACHE_REUSE" --port "$BIG_PORT" --parallel "$PARALLEL" \
       --reasoning-budget "$REASONING_BUDGET" --presence-penalty "$PRESENCE_PENALTY" \
-      $EXTRA_BIG_FLAGS \
-      >> "$CC_DIR/llama-big.log" 2>&1 &
-    echo $! > "$CC_DIR/llama-big.pid"
-    if ! wait_health "$BIG_PORT"; then
-      echo "[ccllrun] $MODEL_BIG non pronto, vedi $CC_DIR/llama-big.log" >&2
-      exit 1
-    fi
+      ${REASON_FLAGS[@]+"${REASON_FLAGS[@]}"} \
+      ${BIG_EXTRA[@]+"${BIG_EXTRA[@]}"}
   fi
 
   # ---------- small llama.cpp ----------
-  if [[ "$NO_SMALL" != "1" && -n "$SMALL_GGUF" && "$SMALL_GGUF" != "$BIG_GGUF" && "$(health "$SMALL_PORT")" != "200" ]]; then
-    if [[ -f "$SMALL_GGUF" ]]; then
-      SMALL_EMB="$(gguf_is_embedding "$SMALL_GGUF")"
-      if [[ -n "$SMALL_EMB" ]]; then
-        echo "[ccllrun] small_gguf $SMALL_EMB: $SMALL_GGUF" >&2
-        echo "[ccllrun] usa un modello generativo per small_gguf (l'embedding va in embed_gguf)." >&2
-        exit 1
-      fi
-    fi
+  if [[ -n "$SMALL_UPSTREAM" && "$(health "$SMALL_PORT")" != "200" ]]; then
+    require_bin "$LLAMA_BIN" llama
+    GGUF_PRETOK_OVERRIDE=""; GGUF_PRE_TOKENIZER=""
+    [[ -f "$SMALL_GGUF" ]] && reject_embedding small_gguf "$SMALL_GGUF"
+    SMALL_EXTRA=(); read -r -d '' -a SMALL_EXTRA <<< "$EXTRA_SMALL_FLAGS" || true  # all lines / tutte le righe
+    pretok_flags "$MODEL_SMALL" "$EXTRA_SMALL_FLAGS"
+    reasoning_flags "${REASONING_EFFORT_SMALL:-$REASONING_EFFORT}" reasoning_effort_small
+
     SMALL_BATCH="${BATCH_SMALL:-$BATCH}"
     SMALL_PARALLEL="${PARALLEL_SMALL:-$PARALLEL}"
-    # The small model does not inherit the big UBATCH because llama.cpp requires
-    # -ub <= -b. Without UBATCH_SMALL, use the small batch size.
+    # The small model does not inherit the big UBATCH: llama.cpp requires -ub <= -b.
+    # Il small non eredita l'UBATCH del big: llama.cpp richiede -ub <= -b.
     SMALL_UBATCH="${UBATCH_SMALL:-$SMALL_BATCH}"
     SMALL_CACHE_REUSE="${CACHE_REUSE_SMALL:-$CACHE_REUSE}"
-    echo "[ccllrun] avvio $MODEL_SMALL su :$SMALL_PORT (ctx=$CTX_SMALL batch=$SMALL_BATCH ubatch=$SMALL_UBATCH parallel=$SMALL_PARALLEL)..."
-    # shellcheck disable=SC2086
-    nohup "$LLAMA_BIN" --model "$SMALL_GGUF" --alias "$MODEL_SMALL" \
+    # Optional projector for the small model (may differ from the big one).
+    # Projector opzionale per il small (puo' essere diverso da quello del big).
+    MMPROJ_SMALL_FLAGS=()
+    if [[ -n "$MMPROJ_SMALL" && "$MMPROJ_SMALL" != "off" ]]; then
+      if [[ -f "$MMPROJ_SMALL" ]]; then MMPROJ_SMALL_FLAGS=(--mmproj "$MMPROJ_SMALL")
+      else echo "[ccllrun] attenzione: mmproj_small non trovato ($MMPROJ_SMALL), small senza visione." >&2; fi
+    fi
+    echo "[ccllrun] avvio $MODEL_SMALL su :$SMALL_PORT (ctx=$CTX_SMALL batch=$SMALL_BATCH ubatch=$SMALL_UBATCH parallel=$SMALL_PARALLEL mmproj=${MMPROJ_SMALL_FLAGS[1]:-no})..."
+    start_server small "$MODEL_SMALL" "$SMALL_PORT" health \
+      "$LLAMA_BIN" --model "$SMALL_GGUF" --alias "$MODEL_SMALL" \
       --ctx-size "$CTX_SMALL" -b "$SMALL_BATCH" -ub "$SMALL_UBATCH" -fa on -ngl "$NGL" \
       --cache-reuse "$SMALL_CACHE_REUSE" --port "$SMALL_PORT" --parallel "$SMALL_PARALLEL" \
-      $EXTRA_SMALL_FLAGS \
-      >> "$CC_DIR/llama-small.log" 2>&1 &
-    echo $! > "$CC_DIR/llama-small.pid"
-    if ! wait_health "$SMALL_PORT"; then
-      echo "[ccllrun] $MODEL_SMALL non pronto, vedi $CC_DIR/llama-small.log" >&2
-      exit 1
-    fi
+      ${REASON_FLAGS[@]+"${REASON_FLAGS[@]}"} ${MMPROJ_SMALL_FLAGS[@]+"${MMPROJ_SMALL_FLAGS[@]}"} \
+      ${SMALL_EXTRA[@]+"${SMALL_EXTRA[@]}"}
   fi
 
   # ---------- optional embedding server ----------
-  if [[ -n "$EMBED_GGUF" && "$(health "$EMBED_PORT")" != "200" ]]; then
+  if [[ -n "$EMBED_UPSTREAM" && "$(health "$EMBED_PORT")" != "200" ]]; then
+    require_bin "$LLAMA_BIN" llama
     if [[ ! -f "$EMBED_GGUF" ]]; then
       echo "[ccllrun] embed_gguf non trovato: $EMBED_GGUF" >&2
       exit 1
     fi
-    # This slot is intended for embedding models; warn when the GGUF looks generative.
-    [[ -z "$(gguf_is_embedding "$EMBED_GGUF")" ]] && \
+    # This slot is for embedding models; warn when the GGUF looks generative.
+    # Questo slot e' per i modelli di embedding; avvisa se il GGUF sembra generativo.
+    gguf_load "$EMBED_GGUF"
+    [[ -n "$GGUF_OK" && -z "$GGUF_EMBEDDING" ]] && \
       echo "[ccllrun] nota: embed_gguf non sembra un modello di embedding, /v1/embeddings potrebbe non funzionare" >&2
-    # Embedding requests process each input in one physical batch. A low default
-    # batch can reject long chunks with "input too large", so expose a larger knob.
+    # Each embedding input must fit one physical batch, hence the large batch knob.
+    # Ogni input di embedding deve stare in un batch fisico, da qui il batch grande.
     echo "[ccllrun] avvio $MODEL_EMBED su :$EMBED_PORT (embedding, batch=$EMBED_BATCH)..."
-    nohup "$LLAMA_BIN" --model "$EMBED_GGUF" --alias "$MODEL_EMBED" \
+    start_server embed "$MODEL_EMBED" "$EMBED_PORT" health \
+      "$LLAMA_BIN" --model "$EMBED_GGUF" --alias "$MODEL_EMBED" \
       --embedding --pooling mean -ngl "$NGL" --port "$EMBED_PORT" \
-      -b "$EMBED_BATCH" -ub "$EMBED_BATCH" --ctx-size "$EMBED_BATCH" \
-      >> "$CC_DIR/llama-embed.log" 2>&1 &
-    echo $! > "$CC_DIR/llama-embed.pid"
-    if ! wait_health "$EMBED_PORT"; then
-      echo "[ccllrun] $MODEL_EMBED non pronto, vedi $CC_DIR/llama-embed.log" >&2
-      exit 1
-    fi
+      -b "$EMBED_BATCH" -ub "$EMBED_BATCH" --ctx-size "$EMBED_BATCH"
   fi
 fi
 
-# ---------- proxy + claude ----------
-# Bootstrap ~/.ccllrun/proxy.py from the script directory so a symlinked ccllrun
-# installation can keep the runtime proxy in sync with the checkout.
-mkdir -p "$CC_DIR"
-SELF="$0"; [[ -L "$SELF" ]] && SELF="$(readlink "$SELF")"
-SELF_DIR="$(cd "$(dirname "$SELF")" && pwd)"
-if [[ -f "$SELF_DIR/proxy.py" ]] && ! cmp -s "$SELF_DIR/proxy.py" "$CC_DIR/proxy.py"; then
-  cp "$SELF_DIR/proxy.py" "$CC_DIR/proxy.py"
-  echo "[ccllrun] proxy.py installato/aggiornato in $CC_DIR"
-fi
-if [[ ! -f "$CC_DIR/proxy.py" ]]; then
-  echo "[ccllrun] manca $CC_DIR/proxy.py (e non trovo proxy.py accanto allo script)" >&2
-  exit 1
-fi
-if [[ ! -x "$VENV/bin/python" ]]; then
-  echo "[ccllrun] primo avvio: creo il venv..."
-  python3 -m venv "$VENV" || exit 1
-  "$VENV/bin/pip" install -q --upgrade pip aiohttp pymupdf || exit 1
-fi
-
-SMALL_UPSTREAM=""
-if [[ "$BACKEND" == "mlx-lm" ]]; then
-  [[ "$NO_SMALL" != "1" && -n "$SMALL_MLX" && "$SMALL_MLX" != "$BIG_MLX" ]] && SMALL_UPSTREAM="http://127.0.0.1:$SMALL_PORT"
-else
-  [[ "$NO_SMALL" != "1" && -n "$SMALL_GGUF" && "$SMALL_GGUF" != "$BIG_GGUF" ]] && SMALL_UPSTREAM="http://127.0.0.1:$SMALL_PORT"
-fi
-
-# The embedding slot is llama.cpp-only here; mlx_lm.server is not wired for it.
-EMBED_UPSTREAM=""
-[[ "$BACKEND" != "mlx-lm" && -n "$EMBED_GGUF" ]] && EMBED_UPSTREAM="http://127.0.0.1:$EMBED_PORT"
-
+# =====================================================================
+# 6. PROXY
+# =====================================================================
 if [[ "$(model_health "$BIG_PORT")" != "200" ]]; then
   echo "[ccllrun] $MODEL_BIG non pronto o non piu' attivo, vedi $CC_DIR/llama-big.log" >&2
   exit 1
@@ -649,14 +774,16 @@ if [[ -n "$EMBED_UPSTREAM" && "$(health "$EMBED_PORT")" != "200" ]]; then
   exit 1
 fi
 
-# Do not start a second proxy on the same port; it would die immediately and
-# leave a stale pidfile.
+# Do not start a second proxy on the same port: it would die and leave a stale pidfile.
+# Non avviare un secondo proxy sulla stessa porta: morirebbe lasciando un pidfile orfano.
 PROXY_PID=""
 if [[ "$(proxy_health)" != "200" ]]; then
+  UPSTREAM_API=anthropic
+  [[ "$BACKEND" == "mlx-lm" ]] && UPSTREAM_API=openai
   CCRUN_UPSTREAM="http://127.0.0.1:$BIG_PORT" \
   CCRUN_UPSTREAM_SMALL="$SMALL_UPSTREAM" \
   CCRUN_UPSTREAM_EMBED="$EMBED_UPSTREAM" \
-  CCRUN_UPSTREAM_API="$([[ "$BACKEND" == "mlx-lm" ]] && echo openai || echo anthropic)" \
+  CCRUN_UPSTREAM_API="$UPSTREAM_API" \
   CCRUN_SMALL_NAME="$MODEL_SMALL" \
   CCRUN_PROXY_PORT="$PORT" \
   CCRUN_PDF_MODE="$PDF_MODE" \
@@ -681,43 +808,39 @@ if [[ "$SERVERS_ONLY" == "1" ]]; then
   fi
   if [[ -n "$PROXY_PID" ]]; then
     echo "$PROXY_PID" > "$CC_DIR/proxy.pid"
-  else  # proxy preesistente riusato: registra il pid vero
-    /usr/sbin/lsof -ti "tcp:$PORT" -sTCP:LISTEN 2>/dev/null | head -1 > "$CC_DIR/proxy.pid"
+  else  # reused proxy: record the real pid / proxy preesistente: registra il pid vero
+    port_pids "$PORT" | head -1 > "$CC_DIR/proxy.pid"
   fi
   trap - INT TERM
-  if [[ -n "$EMBED_UPSTREAM" ]]; then
-    echo "[ccllrun] server attivi: big :$BIG_PORT, small :$SMALL_PORT, embed :$EMBED_PORT, proxy :$PORT (ferma con: ccllrun stop)"
-  else
-    echo "[ccllrun] server attivi: big :$BIG_PORT, small :$SMALL_PORT, proxy :$PORT (ferma con: ccllrun stop)"
-  fi
+  # List only the servers actually running / elenca solo i server davvero attivi
+  ACTIVE="big :$BIG_PORT"
+  [[ -n "$SMALL_UPSTREAM" ]] && ACTIVE="$ACTIVE, small :$SMALL_PORT"
+  [[ -n "$EMBED_UPSTREAM" ]] && ACTIVE="$ACTIVE, embed :$EMBED_PORT"
+  echo "[ccllrun] server attivi: $ACTIVE, proxy :$PORT (ferma con: ccllrun stop)"
   exit 0
 fi
 
+# =====================================================================
+# 7. CLAUDE LAUNCH / AVVIO DI CLAUDE
+# =====================================================================
 # Force tool search from cc_tool_search so ccllrun wins over a global
-# ENABLE_TOOL_SEARCH value in Claude Code settings. "1" enables it; empty
-# leaves it off.
-if [[ "$CC_TOOL_SEARCH" == "1" || "$CC_TOOL_SEARCH" == "true" ]]; then
-  TOOL_SEARCH_ENV=1
-else
-  TOOL_SEARCH_ENV=""
-fi
+# ENABLE_TOOL_SEARCH in Claude Code settings. "1" = on; empty = off.
+# Forza la tool search da cc_tool_search (vince su ENABLE_TOOL_SEARCH globale).
+TOOL_SEARCH_ENV=""
+is_true "$CC_TOOL_SEARCH" && TOOL_SEARCH_ENV=1
 
-# Con tool search attiva: 1) subagent sul modello small (il proxy instrada il
-# nome small a UPSTREAM_SMALL, cosi' i sub-task pagano il prefill sul small e
-# il big resta leggero); 2) nota nel system prompt del big con i NOMI dei
-# server MCP letti da ~/.claude.json -- solo i nomi, mai i tool o gli schemi
-# (quelli restano deferred, altrimenti la tool search non serve). Il big fa
-# poi ToolSearch mirati un server alla volta. La nota vive nel system prompt,
-# che Claude Code rimanda a ogni turno: sopravvive all'auto-compact.
-# Entrambi senza effetto con tool search disattivata.
-# NB: nota duplicata in studio/server.py (mcp_server_names) -- se tocchi una,
-# allinea l'altra.
+# With tool search ON: 1) subagents on the small model (the proxy routes the small
+# name to UPSTREAM_SMALL, so sub-tasks pay prefill there); 2) a system-prompt note with
+# the NAMES of the MCP servers from ~/.claude.json -- names only, never tools/schemas
+# (they must stay deferred). The note survives auto-compact (system prompt is resent).
+# NB: the names are also computed in studio/server.py (mcp_server_names): keep aligned.
+# Con tool search ON: 1) subagent sul small; 2) nota nel system prompt con i SOLI NOMI
+# dei server MCP di ~/.claude.json (mai tool/schemi: restano deferred). Sopravvive
+# all'auto-compact. NB: nomi calcolati anche in studio/server.py: tienili allineati.
 SUBAGENT_MODEL_ENV=""
 TOOLSEARCH_FLAGS=()
 if [[ -n "$TOOL_SEARCH_ENV" ]]; then
-  if [[ ( "$CC_SUBAGENT_SMALL" == "1" || "$CC_SUBAGENT_SMALL" == "true" ) && "$NO_SMALL" != "1" ]]; then
-    SUBAGENT_MODEL_ENV="$MODEL_SMALL"
-  fi
+  is_true "$CC_SUBAGENT_SMALL" && [[ "$NO_SMALL" != "1" ]] && SUBAGENT_MODEL_ENV="$MODEL_SMALL"
   MCP_NAMES="$(python3 - <<'PY' 2>/dev/null
 import json, os
 names = []
@@ -732,19 +855,16 @@ PY
   TOOLSEARCH_FLAGS=(--append-system-prompt "Nota ccllrun: i tool MCP sono deferred e non elencati qui. I server MCP disponibili sono: ${MCP_NAMES:-(nessuno)}. Carica i tool del solo server rilevante con ToolSearch (query '+<nome server>'). Non ricostruire l'elenco leggendo file di configurazione.")
 fi
 
-build_kb_flags() {
-  # Add the configured knowledge-base directory to Claude Code's readable roots.
-  KB_FLAGS=()
-  [[ -n "$KB_DIR" ]] || return 0
+# Knowledge-base dir -> readable root for Claude Code. / Cartella KB -> radice leggibile.
+KB_FLAGS=()
+if [[ -n "$KB_DIR" ]]; then
   KB_PATH="${KB_DIR/#\~/$HOME}"
   if [[ -e "$KB_PATH" ]]; then
     KB_FLAGS=(--add-dir "$KB_PATH")
   else
     echo "[ccllrun] nota: kb_dir non trovato, ignorato: $KB_PATH" >&2
   fi
-}
-
-build_kb_flags
+fi
 
 ANTHROPIC_BASE_URL="http://127.0.0.1:$PORT" \
 ANTHROPIC_AUTH_TOKEN="${ANTHROPIC_AUTH_TOKEN:-sk-local}" \
