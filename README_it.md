@@ -359,6 +359,7 @@ La tabella sopra è un elenco piatto; questa sezione spiega il ragionamento diet
 | `CCRUN_PDF_MAX_PAGES` | 10 | pagine massime nella rasterizzazione PDF |
 | `CCRUN_PDF_DPI` | 150 | DPI di rasterizzazione |
 | `CCRUN_PDF_TEXT_MIN` | 40 | caratteri minimi per tenere il testo estratto in modalità `hybrid` |
+| `CCRUN_KEEP_THINKING` | 1 | rimanda a llama.cpp il ragionamento passato del modello (il template di Qwen4 se lo aspetta; quei token sono gia' nella KV cache, quindi il prefisso continua a combaciare); `0` lo toglie come prima. Ignorato in modalità MLX/OpenAI |
 | `CCRUN_REPEAT_LIMIT` | 3 | chiamate tool identiche con lo stesso risultato, consecutive, oltre le quali le ripetizioni vengono collassate (il modello vede solo le prime 2 e una nota per cambiare approccio); `< 2` disattiva |
 | `CCRUN_REPEAT_BREAK` | 6 | ripetizioni identiche in coda allo storico oltre le quali il proxy chiude il turno da sé invece di chiamare il modello; `0` disattiva |
 

@@ -89,6 +89,25 @@ check("recover: due tool call consecutive",
 check("tool_id: id valido preservato",
       proxy.anthropic_tool_id("toolu_keepme") == "toolu_keepme")
 
+# 9. ragionamento passato: rimandato a llama.cpp (modalita' anthropic), tolto se
+#    CCRUN_KEEP_THINKING=0; redacted_thinking sempre tolto. Testo stabile -> cache ok.
+def _think_body():
+    return {"messages": [
+        {"role": "user", "content": "x"},
+        {"role": "assistant", "content": [
+            {"type": "thinking", "thinking": "devo leggere il file", "signature": "s"},
+            {"type": "redacted_thinking", "data": "zzz"},
+            {"type": "tool_use", "id": "toolu_1", "name": "Read", "input": {"p": "a"}}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"}]}]}
+saved = proxy.KEEP_THINKING
+proxy.KEEP_THINKING = True
+kept = [b["type"] for b in proxy.transform_body(_think_body())["messages"][1]["content"]]
+check("thinking rimandato (default)", kept == ["thinking", "tool_use"], str(kept))
+proxy.KEEP_THINKING = False
+dropped = [b["type"] for b in proxy.transform_body(_think_body())["messages"][1]["content"]]
+check("thinking tolto con KEEP_THINKING=0", dropped == ["tool_use"], str(dropped))
+proxy.KEEP_THINKING = saved
+
 print()
 if failures:
     print(f"{len(failures)} test falliti: {', '.join(failures)}")

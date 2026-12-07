@@ -10,7 +10,9 @@ Two modes (CCRUN_UPSTREAM_API) / Due modalita':
 
 Sanitizing applied to POST /v1/messages / Sanitizzazione richiesta:
   1. anchor JSON-Schema `pattern` as ^...$ (llama.cpp grammar needs it);
-  2. drop replayed thinking/redacted_thinking blocks (never re-enter the prefix);
+  2. thinking blocks: kept in anthropic mode (llama.cpp renders them; Qwen4's
+     template expects past reasoning, preserve_thinking=true), dropped in
+     openai mode; redacted_thinking always dropped (CCRUN_KEEP_THINKING=0 drops all);
   3. `document` PDF -> text / image / hybrid (CCRUN_PDF_MODE);
   4. flatten array tool_result content to a string (keep tool_reference);
   5. unknown block types -> text placeholder;
@@ -34,6 +36,7 @@ Env vars (all optional):
   CCRUN_PDF_MAX_PAGES   max pages when rasterizing   (default 10)
   CCRUN_PDF_DPI         DPI when rasterizing         (default 150)
   CCRUN_PDF_TEXT_MIN    min chars to keep text in hybrid (default 40)
+  CCRUN_KEEP_THINKING   1 = replay thinking blocks to llama.cpp     (default 1)
   CCRUN_REPEAT_LIMIT    identical tool call+result in a row before the
                         repeats are collapsed (default 3; < 2 disables)
   CCRUN_REPEAT_BREAK    identical repeats at the end of the history after
@@ -68,6 +71,14 @@ PDF_MODE = os.environ.get("CCRUN_PDF_MODE", "hybrid").lower()
 PDF_MAX_PAGES = int(os.environ.get("CCRUN_PDF_MAX_PAGES", "10"))
 PDF_DPI = int(os.environ.get("CCRUN_PDF_DPI", "150"))
 PDF_TEXT_MIN = int(os.environ.get("CCRUN_PDF_TEXT_MIN", "40"))
+# Replay the model's past reasoning (anthropic mode only). Without it the model
+# sees dozens of turns with empty reasoning, imitates them and stops thinking
+# (observed with Qwen4: loops on identical tool calls). The text of a thinking
+# block never changes once written, so the prefix stays cache-stable.
+# Rimanda al modello il suo ragionamento passato (solo modalita' anthropic): senza,
+# vede decine di turni senza ragionamento, li imita e smette di ragionare.
+KEEP_THINKING = (os.environ.get("CCRUN_KEEP_THINKING", "1") != "0"
+                 and UPSTREAM_API == "anthropic")
 
 # Blocks passed through untouched. tool_use must stay (else tool_result are
 # orphaned -> "Tool result message must immediately follow assistant tool use");
@@ -168,6 +179,8 @@ def sanitize_block(block: dict) -> list[dict]:
         if src.get("type") == "base64" and src.get("media_type") == "application/pdf":
             return pdf_to_blocks(src.get("data", ""))
         return [text_block("[documento non-PDF rimosso]")]
+    if btype == "thinking" and KEEP_THINKING:
+        return [block]
     if btype in ("thinking", "redacted_thinking"):
         return []
     if btype == "tool_result":
@@ -406,8 +419,10 @@ def transform_body(body: dict) -> dict:
             t = block.get("type")
             if t == "document":
                 stats["pdf"] += 1
-            elif t in ("thinking", "redacted_thinking"):
+            elif t == "redacted_thinking" or (t == "thinking" and not KEEP_THINKING):
                 stats["thinking"] += 1
+            elif t == "thinking":
+                pass                     # rimandato al modello / replayed to the model
             elif t not in ALLOWED_BLOCKS:
                 stats["other"] += 1
             new_content.extend(sanitize_block(block))
