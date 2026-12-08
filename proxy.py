@@ -20,7 +20,9 @@ Sanitizing applied to POST /v1/messages / Sanitizzazione richiesta:
   7. repetition guard (local models can loop on an identical Bash call forever):
      a run of identical (tool call, result) pairs is collapsed to its first
      ones plus a note; at CCRUN_REPEAT_BREAK repeats the proxy ends the turn
-     itself instead of calling the model again.
+     itself instead of calling the model again;
+  8. `output_config.effort` fitted to the levels in the upstream's /props
+     (Qwen4: medium -> high, max -> xhigh), dropped if the upstream rejects it.
 
 Routing: ONLY POST /v1/messages, by `model` prefix SMALL_NAME -> UPSTREAM_SMALL.
 /v1/embeddings -> UPSTREAM_EMBED (passthrough, 503 if unset). /health is local.
@@ -886,24 +888,121 @@ async def handle_messages_openai(request: web.Request, data: dict, target: str):
     return resp
 
 
+# --------------------------------------------------------------------------- #
+# Effort  -  livello di ragionamento
+# --------------------------------------------------------------------------- #
+# Claude Code sends `output_config.effort` (effortLevel / CLAUDE_CODE_EFFORT_LEVEL /
+# /effort) and llama.cpp maps it to the template's reasoning_effort. A level the
+# template does not list is a 400 (Qwen4: only low/high/xhigh, so "medium" and
+# "max" break the session); with `--reasoning off` any level is a 500
+# ("Conflicting thinking settings"). The proxy reads the levels from the upstream's
+# /props and moves the request to the nearest one; if the upstream still rejects
+# the effort it retries once without it and remembers that for EFFORT_TTL.
+# Claude Code manda output_config.effort e llama.cpp lo traduce nel reasoning_effort
+# del template: un livello non previsto da' 400, con --reasoning off da' 500. Il
+# proxy legge i livelli da /props, sposta l'effort al piu' vicino e, se l'upstream
+# lo rifiuta comunque, riprova senza e se lo ricorda per EFFORT_TTL secondi.
+EFFORT_ORDER = ("minimal", "low", "medium", "high", "xhigh", "max")
+EFFORT_TTL = 60.0
+# target -> (timestamp, levels | None, drop_effort)
+_EFFORT_CACHE: dict[str, tuple[float, list[str] | None, bool]] = {}
+
+
+def adapt_effort(body: dict, levels: list[str] | None, drop: bool = False) -> str | None:
+    """Fit body.output_config.effort to the upstream in place; returns a log note.
+    levels None/[] = unknown or template without levels: left untouched (llama.cpp
+    ignores it). Pure: same input -> same output (no effect on the prompt cache,
+    the effort is not part of the rendered history).
+    Adatta l'effort all'upstream; None/[] = lasciato com'e' (llama.cpp lo ignora)."""
+    oc = body.get("output_config")
+    if not isinstance(oc, dict) or "effort" not in oc:
+        return None
+    effort = oc["effort"]
+    if drop:
+        del oc["effort"]
+        if not oc:
+            del body["output_config"]
+        return f"effort {effort!r} tolto"
+    if not levels or effort in levels:
+        return None
+    known = [lv for lv in EFFORT_ORDER if lv in levels]
+    if effort not in EFFORT_ORDER or not known:
+        return None
+    rank = EFFORT_ORDER.index(effort)
+    # nearest level at or above the request, else the highest available
+    # il livello piu' vicino pari o superiore, altrimenti il piu' alto disponibile
+    chosen = next((lv for lv in known if EFFORT_ORDER.index(lv) >= rank), known[-1])
+    oc["effort"] = chosen
+    return f"effort {effort!r} -> {chosen!r}"
+
+
+def effort_rejected(status: int, message: str) -> bool:
+    """True if an upstream error is about the reasoning effort.
+    Vero se l'errore dell'upstream riguarda l'effort."""
+    if status < 400:
+        return False
+    msg = message.lower()
+    return "reasoning_effort" in msg or "reasoning effort" in msg or "conflicting thinking" in msg
+
+
+async def upstream_effort(session: ClientSession, target: str) -> tuple[list[str] | None, bool]:
+    """(levels, drop_effort) for an upstream, from /props, cached EFFORT_TTL seconds.
+    (livelli, togli_effort) per un upstream, da /props, in cache EFFORT_TTL secondi."""
+    hit = _EFFORT_CACHE.get(target)
+    now = time.monotonic()
+    if hit and now - hit[0] < EFFORT_TTL:
+        return hit[1], hit[2]
+    levels = None
+    try:
+        async with session.get(target + "/props", timeout=ClientTimeout(total=3)) as r:
+            if r.status == 200:
+                caps = (await r.json(content_type=None)).get("chat_template_caps") or {}
+                raw = caps.get("reasoning_effort_levels")
+                levels = [str(x) for x in raw] if isinstance(raw, list) else None
+    except Exception:
+        levels = None
+    # a learned "drop" expires with the entry: a restarted upstream gets a new chance
+    # il "togli" appreso scade con la voce: un upstream riavviato riprova l'effort
+    _EFFORT_CACHE[target] = (now, levels, False)
+    return levels, False
+
+
 async def handle_messages_native(request: web.Request, data: dict | None,
                                  raw_body: bytes, target: str):
     """POST /v1/messages in anthropic mode: sanitize and forward (streaming kept)."""
     body = raw_body
+    session: ClientSession = request.app["session"]
     if data is not None:
         try:
-            body = json.dumps(transform_body(data)).encode()
+            data = transform_body(data)
+            if isinstance(data.get("output_config"), dict) and "effort" in data["output_config"]:
+                levels, drop = await upstream_effort(session, target)
+                note = adapt_effort(data, levels, drop)
+                if note:
+                    log.info("%s (%s)", note, target)
+            body = json.dumps(data).encode()
         except Exception as exc:
             log.warning("transform saltato (%s), inoltro grezzo", exc)
-    session: ClientSession = request.app["session"]
-    async with session.post(target + request.path_qs, data=body,
-                            headers=forward_headers(request)) as up:
-        if up.status >= 400:
+    for attempt in (0, 1):
+        async with session.post(target + request.path_qs, data=body,
+                                headers=forward_headers(request)) as up:
+            if up.status < 400:
+                return await stream_passthrough(request, up)
             raw = await up.read()
             err = normalize_error_body(up.status, raw)
-            log.warning("upstream %d: %s", up.status, err["error"]["message"][:200])
+            message = err["error"]["message"]
+            log.warning("upstream %d: %s", up.status, message[:200])
+            # effort rejected (e.g. --reasoning off): retry once without it, remember
+            # effort rifiutato (es. --reasoning off): riprova una volta senza
+            if (attempt == 0 and data is not None and effort_rejected(up.status, message)
+                    and adapt_effort(data, None, drop=True)):
+                levels = (_EFFORT_CACHE.get(target) or (0.0, None, False))[1]
+                _EFFORT_CACHE[target] = (time.monotonic(), levels, True)
+                log.info("effort rifiutato da %s: riprovo senza", target)
+                body = json.dumps(data).encode()
+                continue
             return web.json_response(err, status=up.status)
-        return await stream_passthrough(request, up)
+    raise AssertionError("unreachable")
 
 
 async def handle(request: web.Request) -> web.StreamResponse:

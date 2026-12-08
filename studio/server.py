@@ -97,6 +97,11 @@ def _find_bin(env_var, name, extra):
 # repository it lives one directory above studio/.
 CCLLRUN_BIN = _find_bin("CCLLRUN_BIN", "ccllrun",
                         [str(HERE / "ccllrun"), str(HERE.parent / "ccllrun"), str(Path.home() / "bin/ccllrun")])
+# Max bytes per stdout line of a child process. asyncio's default (64 KiB) is too
+# small for stream-json: a Read of a 30 KB file is one event line of 100+ KB.
+# Massimo per riga dello stdout dei processi figli: i 64 KiB di default di asyncio
+# non bastano allo stream-json (una Read di un file da 30 KB e' una riga da 100+ KB).
+STREAM_LINE_LIMIT = 64 * 1024 * 1024
 CLAUDE_BIN = _find_bin("CLAUDE_BIN", "claude",
                        [str(Path.home() / ".local/bin/claude"), "/opt/homebrew/bin/claude",
                         str(Path.home() / ".claude/local/claude")])
@@ -418,7 +423,7 @@ async def run_ccllrun(*args, timeout=None, idle_timeout=None, on_line=None):
     proc = await asyncio.create_subprocess_exec(
         "bash", CCLLRUN_BIN, *args, env=aug_env(),
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
-        start_new_session=True)
+        start_new_session=True, limit=STREAM_LINE_LIMIT)
     lines = []
     try:
         if idle_timeout is not None:
@@ -853,6 +858,14 @@ async def api_perm_reply(request):
     return web.json_response({"ok": True, "saved_rule": saved})
 
 
+def cc_effort_level(cfg) -> str:
+    """CLAUDE_CODE_EFFORT_LEVEL da reasoning_effort (come il launcher ccllrun):
+    "" -> high (default del template), off -> auto (nessun effort: con
+    --reasoning off qualsiasi livello da' 500), altrimenti lo stesso livello."""
+    eff = str(cfg.get("reasoning_effort") or "")
+    return {"": "high", "off": "auto"}.get(eff, eff)
+
+
 async def api_claude(request):
     require_csrf(request)
     data = await request.json()
@@ -889,12 +902,19 @@ async def api_claude(request):
         "ANTHROPIC_AUTH_TOKEN": env.get("ANTHROPIC_AUTH_TOKEN", "sk-local"),
         "ANTHROPIC_MODEL": str(cfg.get("model_big", "qwen-big")),
         "ANTHROPIC_SMALL_FAST_MODEL": str(cfg.get("model_small", "small-fast")),
+        # alias: haiku (task di sfondo, Explore) -> small; sonnet/opus -> big.
+        # ANTHROPIC_SMALL_FAST_MODEL e' deprecata ma resta per le versioni vecchie.
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL": str(cfg.get("model_small", "small-fast")),
+        "ANTHROPIC_DEFAULT_SONNET_MODEL": str(cfg.get("model_big", "qwen-big")),
+        "ANTHROPIC_DEFAULT_OPUS_MODEL": str(cfg.get("model_big", "qwen-big")),
         "CLAUDE_CODE_ATTRIBUTION_HEADER": "0",
-        # Soglia di auto-compact: CC hardcoda la finestra a 200k per i modelli
-        # non-Anthropic, quindi CLAUDE_CODE_MAX_CONTEXT_TOKENS viene ignorata.
-        # L'unica leva efficace e' CLAUDE_CODE_AUTO_COMPACT_WINDOW = min(200k, val).
-        # La teniamo sotto a ctx_big per compattare PRIMA dell'OOM Metal.
-        # Output basso per lasciare spazio al contesto. Coerente con lo script ccllrun.
+        # effort: llama.cpp lo traduce nel reasoning_effort del template, quindi
+        # segue reasoning_effort e non l'effortLevel globale ("low" lascia Qwen4
+        # quasi senza ragionamento). Stessa regola del launcher (cc_effort_level).
+        "CLAUDE_CODE_EFFORT_LEVEL": env.get("CLAUDE_CODE_EFFORT_LEVEL") or cc_effort_level(cfg),
+        # Soglia di auto-compact (minimo 100k), sotto a ctx_big per compattare
+        # PRIMA dell'OOM Metal. Output basso per lasciare spazio al contesto.
+        # Coerente con lo script ccllrun.
         "CLAUDE_CODE_AUTO_COMPACT_WINDOW": str(cfg.get("cc_auto_compact_window", 115000)),
         "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(cfg.get("cc_max_output_tokens", 32000)),
         # tool search (vedi cc_tool_search/SESSION_TOOL_SEARCH): "1" attiva, ""
@@ -909,6 +929,11 @@ async def api_claude(request):
                       if tool_search and cfg.get("cc_subagent_small", True)
                          and not cfg.get("no_small") else "")
     env["CLAUDE_CODE_SUBAGENT_MODEL"] = subagent_model
+    # finestra vera (solo llama.cpp): per un id sconosciuto CC assumerebbe 1M
+    # (se ctx_big e' vuoto nel config resta il default del launcher: non lo dichiariamo)
+    if (cfg.get("backend", "llama.cpp") == "llama.cpp" and cfg.get("ctx_big")
+            and not env.get("CLAUDE_CODE_MAX_CONTEXT_TOKENS")):
+        env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] = str(cfg["ctx_big"])
     perm_mode = data.get("permission_mode") or "acceptEdits"
     cmd = [CLAUDE_BIN, "-p", "--output-format", "stream-json", "--verbose",
            "--permission-mode", perm_mode]
@@ -956,7 +981,8 @@ async def api_claude(request):
                 *cmd, cwd=cwd, env=env,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE)
+                stderr=asyncio.subprocess.PIPE,
+                limit=STREAM_LINE_LIMIT)   # un evento stream-json = una riga, anche enorme
         except FileNotFoundError:
             return web.json_response({"ok": False, "error": f"claude non trovato ({CLAUDE_BIN})"}, status=500)
         proc.stdin.write(prompt.encode())
@@ -988,6 +1014,17 @@ async def api_claude(request):
             proc.kill()       # il client ha chiuso (stop / pagina ricaricata): non lasciare orfani
             stderr_task.cancel()
             raise
+        except Exception as exc:
+            # any other failure (e.g. a line over the limit): never leave an orphan
+            # claude behind and tell the UI why, instead of a bare "Load failed".
+            # qualunque altro errore: niente claude orfani e messaggio chiaro alla UI
+            proc.kill()
+            stderr_task.cancel()
+            try:
+                await resp.write((json.dumps({"type": "studio_error",
+                    "error": f"lettura dello stream di claude fallita: {exc}"}) + "\n").encode())
+            except Exception:
+                pass
         await resp.write_eof()
         return resp
 

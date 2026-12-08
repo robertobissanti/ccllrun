@@ -51,12 +51,12 @@ First run bootstraps the rest by itself: `~/.ccllrun/`, the Python venv with the
 
 - **CLI** (`ccllrun`): starts large LLM + small LLM + proxy and opens Claude Code already pointed at the local model; on exit the proxy stops and the model servers can stay warm for the next launch.
 - **Studio** (`ccllrun Studio.app`): a native macOS companion app for the same stack: chat, start/stop/restart, health checks, logs, interactive permissions and graphical configuration.
-- **Two LLMs**: a large LLM for the real work, a small LLM for Claude Code's quick requests (`ANTHROPIC_SMALL_FAST_MODEL`). Internally the config keys still use `big` and `small`.
+- **Two LLMs**: a large LLM for the real work, a small LLM for Claude Code's quick requests (`ANTHROPIC_DEFAULT_HAIKU_MODEL`, plus the deprecated `ANTHROPIC_SMALL_FAST_MODEL`); the `sonnet`/`opus` aliases map to the large LLM. Internally the config keys still use `big` and `small`.
 - **Two backends**: `llama.cpp` for GGUF files and `mlx-lm` for MLX directories, selected with the same config and UI.
 - **Embedding/RAG slot**: an optional third llama.cpp server exposes `/v1/embeddings` through the proxy for semantic search over documents, standards, datasheets or code.
 - **PDF**: the proxy converts `document` blocks into extracted text or rasterized pages (`text`/`image`/`hybrid`).
 - **Vision**: with the `mmproj-*.gguf` projector next to the GGUF, screenshots and images just work.
-- **Right-sized context**: Claude Code's auto-compact window is aligned to the model's real context (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`), preventing Metal out-of-memory crashes.
+- **Right-sized context**: Claude Code's auto-compact window is aligned to the model's real context (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`, plus `CLAUDE_CODE_MAX_CONTEXT_TOKENS` = `ctx_big` on llama.cpp, since Claude Code otherwise assumes 1M for an unknown model id), preventing Metal out-of-memory crashes.
 - **Prompt-cache aware proxy**: prompt rendering is kept stable so llama-server can reuse the already processed prefix between turns.
 
 ## Requirements
@@ -107,6 +107,7 @@ Qwen4 (`general.architecture = qwen4exp`) needs llama.cpp ≥ 1.1.0 (1.1.1 recom
 - **Pre-tokenizer**: the GGUF declares `tokenizer.ggml.pre = "qwen4"`. llama.cpp 1.1.1 supports it natively; 1.1.0 rejects it (`unknown pre-tokenizer type: 'qwen4'`). ccllrun always starts with the native tokenizer and, only if the load fails with that error (it fails in under a second, before the weights load), retries once with `--override-kv tokenizer.ggml.pre=str:qwen35` (same BPE regex and vocabulary; verified to produce identical token ids). Your own `--override-kv tokenizer.ggml.pre=…` in `extra_big_flags` disables the retry.
 - **Sampling**: the GGUF recommends `temp 1.0, top_p 0.95, top_k 20`; ccllrun uses those instead of its generic `--temp 0.6`. `extra_big_flags` still wins (e.g. `--temp 0.3`).
 - **Reasoning**: the template supports `reasoning_effort` = `off`/`low`/`high`/`xhigh`. Set it with the `reasoning_effort` key (`off` maps to `--reasoning off`; ccllrun never sends `reasoning_effort=off` alone, which makes the template fail with *Conflicting thinking settings*).
+- **Effort**: llama.cpp maps Claude Code's effort (`effortLevel`, `/effort`) to the template's `reasoning_effort`, so ccllrun sets `CLAUDE_CODE_EFFORT_LEVEL` from `reasoning_effort` (`""` → `high`, `off` → not sent) instead of inheriting a global `effortLevel` — with `low` Qwen4 barely reasons. The proxy fits levels the template lacks to the nearest one listed in the upstream's `/props` (`medium` → `high`, `max` → `xhigh`) and drops the effort if the upstream rejects it.
 - **MTP**: the model has one MTP layer; `spec_mtp: true` enables `--spec-type draft-mtp`. Measured gain on M1 Ultra is small (~57.8 vs 56.5 tok/s), so it is off by default.
 
 Minimal config:
@@ -342,7 +343,7 @@ The config table above is a flat list; this section explains the reasoning behin
 
 **Prompt-cache stability (the invisible win).** Claude Code is stateless: it resends the whole transcript every turn, and llama-server only skips re-computing the *byte-identical* prefix. The proxy now renders the conversation history canonically — tool calls are serialized with sorted keys and **without their opaque Anthropic `id`** (which changes between requests and used to break the match). *Why it matters:* with an unstable prefix, every turn re-prefilled the entire prompt; with the fix, a measured second turn dropped from **~7957 to 17 re-processed tokens (~0.2%)**. This is pure latency saved on every multi-turn session, and it's what makes `cache_reuse` worth tuning at all. See `test/PROMPTCACHE.md`.
 
-**Right-sized context (`cc_auto_compact_window`).** Claude Code assumes a 200k window for non-Anthropic models. A local model with a smaller context would fill past its limit and crash Metal out of memory. This key makes Claude Code compact the conversation *before* it hits the wall — keep it below `ctx_big`. It's the difference between a graceful compaction and a hard GPU crash.
+**Right-sized context (`cc_auto_compact_window`).** Claude Code assumes a 1M window for a model id it doesn't recognize (200k before v2.1.323); with llama.cpp ccllrun also declares the real one (`CLAUDE_CODE_MAX_CONTEXT_TOKENS` = `ctx_big`). A local model with a smaller context would fill past its limit and crash Metal out of memory. This key makes Claude Code compact the conversation *before* it hits the wall — keep it below `ctx_big`. It's the difference between a graceful compaction and a hard GPU crash.
 
 **Two backends, one interface.** ccllrun runs either GGUF files via `llama.cpp` or MLX directories via `mlx_lm.server`, selected by `backend`. GGUF and MLX models are configured separately (`*_gguf` vs `*_mlx`) and only the active backend's settings are validated. The `batch`/`ubatch`/`cache_reuse` knobs are **llama.cpp-only** — `mlx_lm.server` has no such flags (its batch is dynamic and context comes from the model), so on MLX the only context lever is `ctx_small` plus `cc_auto_compact_window`. The proxy also bridges MLX's quirks: it recovers tool calls that the MLX server emits as plain text and avoids streaming tool-parsing that would discard them, so tool use works the same on both backends.
 

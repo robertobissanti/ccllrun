@@ -72,9 +72,11 @@ EXTRA_SMALL_FLAGS=""    # Extra flags appended as-is to the small llama-server (
 # Max Claude Code output; keep below CTX_BIG to leave room for the prompt.
 # Output massimo di Claude Code; tienilo sotto CTX_BIG per lasciare spazio al prompt.
 CC_MAX_OUTPUT_TOKENS=32000
-# Absolute auto-compact threshold (Claude Code ignores CLAUDE_CODE_MAX_CONTEXT_TOKENS
-# for non-Anthropic models; the effective knob is CLAUDE_CODE_AUTO_COMPACT_WINDOW).
-# Soglia assoluta di auto-compact (la leva efficace e' CLAUDE_CODE_AUTO_COMPACT_WINDOW).
+# Absolute auto-compact threshold (CLAUDE_CODE_AUTO_COMPACT_WINDOW, min 100k); with
+# llama.cpp the launcher also declares the real window (CLAUDE_CODE_MAX_CONTEXT_TOKENS
+# = CTX_BIG), else Claude Code assumes 1M for an unknown model id.
+# Soglia assoluta di auto-compact (minimo 100k); con llama.cpp il launcher dichiara
+# anche la finestra vera (= CTX_BIG), altrimenti Claude Code assume 1M.
 CC_AUTO_COMPACT_WINDOW=115000
 # Tool search (ENABLE_TOOL_SEARCH): loads tools on demand. Startup option, default off.
 # Tool search: carica i tool su richiesta. Opzione d'avvio, default off.
@@ -855,6 +857,25 @@ PY
   TOOLSEARCH_FLAGS=(--append-system-prompt "Nota ccllrun: i tool MCP sono deferred e non elencati qui. I server MCP disponibili sono: ${MCP_NAMES:-(nessuno)}. Carica i tool del solo server rilevante con ToolSearch (query '+<nome server>'). Non ricostruire l'elenco leggendo file di configurazione.")
 fi
 
+# Effort sent by Claude Code (output_config.effort): llama.cpp maps it to the template's
+# reasoning_effort, so it must follow reasoning_effort and not the global effortLevel of
+# ~/.claude/settings.json (e.g. "low" leaves Qwen4 almost without reasoning).
+# "" -> high (template default), off -> auto (nothing sent: with --reasoning off any
+# level is a 500). The proxy also fits /effort medium|max to the template's levels.
+# Effort di Claude Code: llama.cpp lo traduce nel reasoning_effort del template, quindi
+# segue reasoning_effort e non l'effortLevel globale. "" -> high, off -> auto.
+case "$REASONING_EFFORT" in
+  off) CC_EFFORT=auto ;;
+  "")  CC_EFFORT=high ;;
+  *)   CC_EFFORT="$REASONING_EFFORT" ;;
+esac
+# Real context window, llama.cpp only (MLX has no ctx flag). / Finestra vera, solo llama.cpp.
+CC_MAX_CONTEXT=""
+[[ "$BACKEND" == "llama.cpp" ]] && CC_MAX_CONTEXT="$CTX_BIG"
+# Aliases: haiku = background tasks and Explore -> small; sonnet/opus -> big.
+# ANTHROPIC_SMALL_FAST_MODEL is deprecated but kept for older Claude Code versions.
+# Alias: haiku (task di sfondo, Explore) -> small; sonnet/opus -> big.
+
 # Knowledge-base dir -> readable root for Claude Code. / Cartella KB -> radice leggibile.
 KB_FLAGS=()
 if [[ -n "$KB_DIR" ]]; then
@@ -870,6 +891,11 @@ ANTHROPIC_BASE_URL="http://127.0.0.1:$PORT" \
 ANTHROPIC_AUTH_TOKEN="${ANTHROPIC_AUTH_TOKEN:-sk-local}" \
 ANTHROPIC_MODEL="$MODEL_BIG" \
 ANTHROPIC_SMALL_FAST_MODEL="$MODEL_SMALL" \
+ANTHROPIC_DEFAULT_HAIKU_MODEL="$MODEL_SMALL" \
+ANTHROPIC_DEFAULT_SONNET_MODEL="$MODEL_BIG" \
+ANTHROPIC_DEFAULT_OPUS_MODEL="$MODEL_BIG" \
+CLAUDE_CODE_EFFORT_LEVEL="${CLAUDE_CODE_EFFORT_LEVEL:-$CC_EFFORT}" \
+CLAUDE_CODE_MAX_CONTEXT_TOKENS="${CLAUDE_CODE_MAX_CONTEXT_TOKENS:-$CC_MAX_CONTEXT}" \
 CLAUDE_CODE_AUTO_COMPACT_WINDOW="${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-$CC_AUTO_COMPACT_WINDOW}" \
 CLAUDE_CODE_MAX_OUTPUT_TOKENS="${CLAUDE_CODE_MAX_OUTPUT_TOKENS:-$CC_MAX_OUTPUT_TOKENS}" \
 ENABLE_TOOL_SEARCH="$TOOL_SEARCH_ENV" \
