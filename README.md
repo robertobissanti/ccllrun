@@ -26,6 +26,11 @@ The goal is simple: remove the bottlenecks that make local Claude Code sessions 
 
 It can be used from the terminal, like Claude Code itself, or through **ccllrun Studio**, a native macOS app with the same role that Claude Desktop has next to the Claude CLI: a graphical surface for chat, stack status, logs, permissions and configuration.
 
+<p align="center">
+  <img src="docs/screenshots/studio-permission.png" width="850" alt="ccllrun Studio: Qwen4 fixes a script and asks permission to run it"><br>
+  <sub>ccllrun Studio with Qwen4 35B running locally: it fixed a bug and asks before running the script. The interface is in Italian; Settings are available in six languages.</sub>
+</p>
+
 ```
 Claude Code ──ANTHROPIC_BASE_URL──▶ proxy.py (:8765) ──┬──▶ llama-server LARGE LLM (:8001, e.g. Qwen3.6-35B-A3B)
                                                        └──▶ llama-server SMALL LLM (:8002, small/fast model)
@@ -229,6 +234,10 @@ ccllrun logs proxy     # Anthropic→OpenAI requests, PDF conversions, 4xx/5xx
 ## ccllrun Studio (macOS app)
 
 Studio is the graphical companion to the CLI, in the same spirit as Claude Desktop next to Claude Code in the terminal. It does not replace the CLI: it gives the same local stack a native macOS surface for daily use.
+
+| Chat: the finished turn, with commands and results | Status: models, proxy and tuning |
+|---|---|
+| ![Chat: the finished turn, with commands and results](docs/screenshots/studio-chat.png) | ![Status: models, proxy and tuning](docs/screenshots/studio-status.png) |
 
 ```bash
 cd studio

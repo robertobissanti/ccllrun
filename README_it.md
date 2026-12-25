@@ -26,6 +26,11 @@ L'obiettivo è semplice: eliminare i colli di bottiglia che rendono lente o frag
 
 Puoi usarlo da terminale, come Claude Code, oppure con **ccllrun Studio**, un'app macOS nativa che sta alla CLI come Claude Desktop sta a Claude Code: una superficie grafica per chat, stato dello stack, log, permessi e configurazione.
 
+<p align="center">
+  <img src="docs/screenshots/studio-permission.png" width="850" alt="ccllrun Studio: Qwen4 corregge uno script e chiede il permesso di eseguirlo"><br>
+  <sub>ccllrun Studio con Qwen4 35B in locale: ha corretto un errore e chiede il permesso prima di eseguire lo script.</sub>
+</p>
+
 ```
 Claude Code ──ANTHROPIC_BASE_URL──▶ proxy.py (:8765) ──┬──▶ llama-server LLM GRANDE (:8001, es. Qwen3.6-35B-A3B)
                                                        └──▶ llama-server LLM PICCOLO (:8002, modello piccolo/veloce)
@@ -229,6 +234,10 @@ ccllrun logs proxy     # richieste Anthropic→OpenAI, conversioni PDF, errori 4
 ## ccllrun Studio (app macOS)
 
 Studio è il compagno grafico della CLI, nello stesso spirito di Claude Desktop accanto a Claude Code nel terminale. Non sostituisce la CLI: dà allo stesso stack locale una superficie macOS più comoda per l'uso quotidiano.
+
+| Chat: il turno concluso, con comandi e risultati | Stato: modelli, proxy e taratura |
+|---|---|
+| ![Chat: il turno concluso, con comandi e risultati](docs/screenshots/studio-chat.png) | ![Stato: modelli, proxy e taratura](docs/screenshots/studio-status.png) |
 
 ```bash
 cd studio
