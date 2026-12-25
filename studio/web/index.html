@@ -552,6 +552,11 @@
   .lanBox .lanMain { font-weight: 600; }
   .lanBox .lanDetail { color: var(--dim); font: 12px var(--mono); }
   .lanBox .warn { color: var(--warn); font-size: 12px; flex-basis: 100%; }
+  .tuneTable { border-collapse: collapse; margin: 12px 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .tuneTable th { color: var(--dim); font-weight: 500; }
+  .tuneTable th, .tuneTable td { text-align: right; padding: 5px 18px 5px 0; border-bottom: 1px solid var(--border); }
+  .tuneTable th:last-child, .tuneTable td:last-child { text-align: left; padding-right: 0; }
+  .tuneTable tr.best td { font-weight: 600; }
   .dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
   .dot.off { background: transparent; border: 1.5px solid var(--dim); }
   .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.err { background: var(--err); }
@@ -834,7 +839,7 @@
              font-size: 11.5px; font-weight: 600; border: 1px solid var(--border); color: var(--dim); background: var(--panel2); white-space: nowrap; }
   .svcPill .dot { width: 8px; height: 8px; }
   .svcPill.ready { color: var(--ok-t); border-color: color-mix(in srgb, var(--ok) 45%, transparent); background: color-mix(in srgb, var(--ok) 12%, transparent); }
-  .svcPill.starting { color: var(--warn-t); border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: color-mix(in srgb, var(--warn) 12%, transparent); }
+  .svcPill.starting, .svcPill.busy { color: var(--warn-t); border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: color-mix(in srgb, var(--warn) 12%, transparent); }
   .svcPill.error { color: var(--err-t); border-color: color-mix(in srgb, var(--err) 50%, transparent); background: var(--err-soft); }
   .svcPill.off, .svcPill.disabled { color: var(--dim); }
   .svcPill .dot.off { background: transparent; border: 1.5px solid var(--dim); }
@@ -1059,6 +1064,14 @@
       <span class="warn" id="lanWarn" style="display:none">Chiunque sulla rete locale puo usare chat e agent. Attivalo solo su reti fidate e riavvia Studio per applicare.</span>
     </div>
     <div class="cards" id="srvCards" aria-live="polite"><div class="loadingLine"><span class="spinner"></span>Caricamento stato…</div></div>
+    <h1 style="margin-top:28px">Taratura del prefill</h1>
+    <div class="sub">Misura quanto è veloce il modello a leggere il prompt con diversi valori di ubatch e propone il migliore; a parità vince il più piccolo, che usa meno memoria. Dura di solito 2–5 minuti, a server fermi e con la GPU occupata. Solo llama.cpp.</div>
+    <div class="row">
+      <select id="tuneRole" aria-label="Modello da misurare"><option value="big">LLM grande</option><option value="small">LLM piccolo</option></select>
+      <button id="btnTune">Misura</button>
+      <span id="tuneMsg" role="status" aria-live="polite"></span>
+    </div>
+    <div id="tuneOut"></div>
     <h1 style="margin-top:28px">Setup doctor</h1>
     <div class="sub">Verifica dei requisiti, con il rimedio quando manca qualcosa.</div>
     <div class="cards" id="docCards"><div class="loadingLine"><span class="spinner"></span>Verifica requisiti…</div></div>
@@ -2671,7 +2684,7 @@ function sendMessage(forcedText) {
     $("#stats").textContent = "conversazione azzerata — la prossima richiesta parte da zero";
     return;
   }
-  if (!lastStatus?.servers?.proxy?.up) { alert("Lo stack è fermo: avvialo da Sistema → Stato (la chat è Claude Code sul modello locale)."); return; }
+  if (!lastStatus?.servers?.proxy?.up || !lastStatus.servers.big.up) { alert("Lo stack è fermo: avvialo da Sistema → Stato (la chat è Claude Code sul modello locale)."); return; }
   if (!forcedText) { $("#inp").value = ""; $("#inp").dispatchEvent(new Event("input")); }
   const displayText = text;
   if (s.planMode) {
@@ -2942,15 +2955,16 @@ $("#inp").addEventListener("keydown", e => {
    Sempre icona + etichetta, mai solo colore. */
 const SVC_STATES = {
   ready:    { label: "attivo",     dot: "ok" },
+  busy:     { label: "occupato",   dot: "warn" },      // vivo, ma tarda a rispondere
   starting: { label: "avvio…",     dot: "starting" },
   off:      { label: "fermo",      dot: "off" },
   error:    { label: "errore",     dot: "err" },
   disabled: { label: "non attivo", dot: "off" },
 };
 function svcState(sv, disabled) {
-  const a = lastStatus?.studio?.action || {};
+  const act = lastStatus?.studio?.action || {}, a = act.kind === "tune" ? {} : act;   // la taratura non avvia server
   if (disabled) return { st: "disabled" };
-  if (sv.up) return { st: "ready" };
+  if (sv.up) return sv.busy ? { st: "busy", msg: "Il server accetta le connessioni ma tarda a rispondere: di solito sta elaborando." } : { st: "ready" };
   if (a.running && a.kind !== "stop") return { st: "starting" };
   const last = (a.output || "").trim().split("\n").pop() || "";
   if (!a.running && a.ok === false && a.kind !== "stop") return { st: "error", msg: last || "avvio non riuscito: apri i Log" };
@@ -2961,26 +2975,56 @@ function svcCard({ name, role, sv, rows, off, offText }) {
   const m = SVC_STATES[st];
   const meta = st === "disabled" ? "" : rows.filter(r => r[1] !== undefined && r[1] !== null && r[1] !== "" && r[1] !== "—")
     .map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(String(v))}</dd>`).join("");
-  return `<div class="card svcCard ${st === "ready" ? "" : "off"}" data-state="${st}">
+  return `<div class="card svcCard ${st === "ready" || st === "busy" ? "" : "off"}" data-state="${st}">
     <div class="svcHead"><div><div class="svcName">${esc(name)}</div><div class="svcRole">${esc(role)}</div></div>
       <span class="svcPill ${st}" ${msg ? `title="${esc(msg)}"` : ""}><span class="dot ${m.dot}"></span>${m.label}</span></div>
     ${st === "disabled" ? `<div class="svcErr" style="color:var(--dim);font-family:var(--sans)">${esc(offText || "")}</div>` : `<dl class="svcMeta">${meta}</dl>`}
     ${st === "error" ? `<div class="svcErr">Ultimo avvio non riuscito: vedi il messaggio sopra e i Log.</div>` : ""}</div>`;
 }
 
-let lastStatus = null;
-async function refreshStatus() {
-  try { lastStatus = await (await fetch("/api/status")).json(); } catch (e) { return; }
+/* riscrive l'HTML solo se è cambiato: niente ridisegno a ogni giro, la selezione resta */
+function setHtml(el, html) {
+  if (el._html === html) return false;
+  el._html = html; el.innerHTML = html;
+  return true;
+}
+
+/* Polling dello stato: un giro parte solo a fine del precedente (mai due sovrapposti del
+   timer), più fitto durante avvio/arresto, fermo a finestra nascosta. Una chiamata esplicita
+   (dopo un'azione) supera quella in volo, che potrebbe portare uno stato già vecchio. */
+const STATUS_MS = 4000, STATUS_ACTION_MS = 1000;
+let lastStatus = null, statusReq = null, statusTimer = null;
+function refreshStatus() {
+  clearTimeout(statusTimer);
+  const req = statusReq = loadStatus(() => req === statusReq).finally(() => {
+    if (req !== statusReq) return statusReq;      // superata: chi aspetta riceve la più recente
+    statusTimer = setTimeout(pollStatus, lastStatus?.studio?.action?.running ? STATUS_ACTION_MS : STATUS_MS);
+  });
+  return req;
+}
+function pollStatus() {
+  if (document.hidden) statusTimer = setTimeout(pollStatus, STATUS_MS);
+  else refreshStatus();
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { refreshStatus(); pollLogs(); } });
+
+async function loadStatus(isLatest) {
+  const ac = new AbortController(), guard = setTimeout(() => ac.abort(), 15000);   // mai un giro appeso
+  let st;
+  try { st = await (await fetch("/api/status", { signal: ac.signal })).json(); }
+  catch (e) { return; } finally { clearTimeout(guard); }
+  if (!isLatest()) return;
+  lastStatus = st;
   const { servers: s, doctor, config } = lastStatus;
   if (document.activeElement !== $("#effortSel")) renderEffort();
   renderLanBox();
   const eng = svcState(s.big, false).st;
-  $("#engineDot").className = "dot " + (eng === "ready" ? "ok" : eng === "starting" ? "starting" : eng === "error" ? "err" : "off");
-  $("#engineTxt").textContent = eng === "ready"
+  $("#engineDot").className = "dot " + (eng === "ready" ? "ok" : eng === "busy" ? "warn" : eng === "starting" ? "starting" : eng === "error" ? "err" : "off");
+  $("#engineTxt").textContent = eng === "ready" || eng === "busy"
     ? `${config.model_big} · ctx ${s.big.ctx ? Math.round(s.big.ctx / 1024) + "k" : "?"}`
     : eng === "starting" ? "LLM grande in avvio…" : eng === "error" ? "errore all'avvio — vedi Stato" : "LLM grande fermo — Stato ▶";
   const fmtCtx = c => c ? (c >= 1024 ? Math.round(c / 1024) + "k" : c) : "—";
-  $("#srvCards").innerHTML = [
+  setHtml($("#srvCards"), [
     svcCard({ name: "LLM grande", role: "Ragionamento, codice e chat", sv: s.big,
               rows: [["Alias", s.big.alias], ["Modello", (s.big.model_path || "").split("/").pop()],
                      ["Porta", ":" + s.big.port], ["Contesto", fmtCtx(s.big.ctx)], ["PID", s.big.pid]] }),
@@ -2994,18 +3038,19 @@ async function refreshStatus() {
               offText: "non configurato — imposta «GGUF embedding» nelle Impostazioni",
               rows: s.embed ? [["Alias", s.embed.alias], ["Modello", (s.embed.model_path || "").split("/").pop()],
                                ["Porta", ":" + s.embed.port], ["PID", s.embed.pid]] : [] }),
-  ].join("");
-  $("#docCards").innerHTML = doctor.map((d, i) => `
+  ].join(""));
+  const docChanged = setHtml($("#docCards"), doctor.map((d, i) => `
     <div class="card"><h3><span class="dot ${d.ok ? "ok" : d.warn ? "warn" : "err"}"></span> ${esc(d.label)}</h3>
       <div class="detail">${esc(d.detail)}</div>
       ${d.hint ? `<div class="hint">→ ${esc(d.hint)}</div>` : ""}
-      ${!d.ok && d.action?.kind ? `<div class="docActions"><button data-doc="${i}">${esc(d.action.label || "Rimedio")}</button></div>` : ""}</div>`).join("");
-  $("#docCards").querySelectorAll("button[data-doc]").forEach(btn => {
+      ${!d.ok && d.action?.kind ? `<div class="docActions"><button data-doc="${i}">${esc(d.action.label || "Rimedio")}</button></div>` : ""}</div>`).join(""));
+  if (docChanged) $("#docCards").querySelectorAll("button[data-doc]").forEach(btn => {
     btn.onclick = async () => {
-      const d = doctor[+btn.dataset.doc], a = d.action || {};
+      const d = lastStatus.doctor[+btn.dataset.doc], a = d.action || {};
       if (a.kind === "copy") {
         await copyToClipboard(a.value || d.hint || "");
         btn.textContent = "copiato";
+        setTimeout(() => { btn.textContent = a.label; }, 2000);
       } else if (a.kind === "config") {
         go("config");
       } else if (a.kind === "start") {
@@ -3016,7 +3061,7 @@ async function refreshStatus() {
   });
   renderSrvButtons();
 }
-refreshStatus(); setInterval(refreshStatus, 4000);
+refreshStatus();
 
 async function writeConfigPatch(patch) {
   const j = await (await fetch("/api/config")).json();
@@ -3072,7 +3117,8 @@ $("#lanToggle").onchange = async () => {
    segue lastStatus, non un flag locale, e il messaggio mostra l'ultima riga
    di output del launcher (progresso reale del caricamento). */
 let srvBusy = false;
-const stackUp = () => !!(lastStatus?.servers?.proxy?.up || lastStatus?.servers?.big?.up);
+// conta il modello grande: con il solo proxy vivo serve "Avvia", non "Ferma"
+const stackUp = () => !!lastStatus?.servers?.big?.up;
 const srvAction = () => lastStatus?.studio?.action || {};
 const lastLine = s => (s || "").trim().split("\n").pop() || "";
 function renderSrvButtons() {
@@ -3080,6 +3126,13 @@ function renderSrvButtons() {
   const action = srvAction();
   srvBusy = !!action.running;
   $("#btnRestart").disabled = srvBusy;
+  renderTune();
+  if (action.kind === "tune") {                // ha i suoi pulsanti e i suoi messaggi
+    t.disabled = srvBusy;
+    t.textContent = stackUp() ? "■ Ferma server" : "▶ Avvia server";
+    t.classList.toggle("primary", !stackUp());
+    return;
+  }
   if (srvBusy) {
     const stopping = action.kind === "stop";
     t.disabled = stopping;                     // uno stop non si annulla
@@ -3129,6 +3182,56 @@ $("#btnToggle").onclick = () => {
 $("#btnRestart").onclick = () => {
   $("#startMsg").textContent = "riavvio in corso…";
   srvRun("riavvio…", ["restart"]);
+};
+
+/* ============ TARATURA UBATCH ============
+   Misura (`ccllrun tune`) come azione del server; il salvataggio è una richiesta a parte,
+   solo su clic, e usa il risultato tenuto dal server. */
+let tuneNote = "";            // esito dell'ultimo clic, finché non parte un'altra misura
+function renderTune() {
+  const a = srvAction(), running = a.running && a.kind === "tune";
+  const { role, result: r, saved } = lastStatus?.studio?.tune || {}, cfg = lastStatus?.config || {}, s = lastStatus?.servers || {};
+  const why = cfg.backend !== "llama.cpp" ? "disponibile solo con il backend llama.cpp"
+    : s.big?.up || s.small?.up || s.embed?.up ? "ferma prima i server: con i modelli caricati le misure sarebbero false"
+    : a.running && !running ? "attendi la fine dell'azione in corso" : "";
+  const sel = $("#tuneRole"), b = $("#btnTune");
+  sel.disabled = running;
+  if (running) sel.value = role;
+  sel.options[1].disabled = !!cfg.no_small || !cfg.small_gguf;
+  b.textContent = running ? "■ Annulla" : "Misura";
+  b.disabled = !running && !!why;
+  const plain = l => l.replace(/^\[ccllrun\] /, "");
+  $("#tuneMsg").textContent = running ? plain(lastLine(a.output))
+    : tuneNote || (a.kind === "tune" && a.ok === false ? plain(lastLine(a.output)) : why);
+  if (running || !r) { setHtml($("#tuneOut"), ""); return; }
+  const upd = Object.entries(r.updates).map(([k, v]) => `${k} = ${v}`).join(", ");
+  const changed = setHtml($("#tuneOut"), `
+    <table class="tuneTable"><thead><tr><th scope="col">ubatch</th><th scope="col">prefill</th><th scope="col">rumore</th><th scope="col" title="Buffer di calcolo nel prefill, misurato con un contesto corto">memoria</th><th scope="col"></th></tr></thead><tbody>
+    ${r.rows.map(x => `<tr class="${x.ubatch === r.choice ? "best" : ""}"><td>${x.ubatch}</td><td>${x.tps ? Math.round(x.tps) + " t/s" : "fallito"}</td>
+      <td>${x.tps ? "±" + (x.noise * 100).toFixed(1) + "%" : "—"}</td><td>${x.mib ? x.mib + " MiB" : "—"}</td>
+      <td>${[x.ubatch === r.choice && "scelto", x.ubatch === r.current && "in uso"].filter(Boolean).join(" · ")}</td></tr>`).join("")}</tbody></table>
+    <div class="sub">${role === "small" ? "LLM piccolo" : "LLM grande"}, ${esc(r.model.split("/").pop())}, prompt da ${r.prompt} token. ${esc(r.problem ||
+      (upd ? `Entro il ${(r.tolerance * 100).toFixed(1)}% dal più veloce, ${r.choice} è il valore più piccolo.` : "Il valore in uso è già il migliore: niente da salvare."))}</div>
+    ${r.notes.map(n => `<div class="sub">Nota: ${esc(n)}.</div>`).join("")}
+    ${!upd ? "" : saved ? `<div class="sub">Salvato: ${esc(upd)}. Vale dal prossimo avvio dei server.</div>`
+      : `<button class="primary" id="btnTuneSave">Salva ${esc(upd)}</button>`}`);
+  if (changed && $("#btnTuneSave")) $("#btnTuneSave").onclick = () => tunePost("tune/save");
+}
+async function tunePost(api) {
+  $("#btnTune").disabled = true;
+  if ($("#btnTuneSave")) $("#btnTuneSave").disabled = true;
+  try {
+    const j = await (await fetch("/api/" + api, { method: "POST", headers: HDRS })).json();
+    tuneNote = j.ok ? (api === "cancel" ? j.output : "") : j.error || j.output || "errore";
+  } catch (e) { tuneNote = "errore: " + e; }
+  await refreshStatus();
+  if ($("#btnTuneSave")) $("#btnTuneSave").disabled = false;
+  renderTune();
+}
+$("#btnTune").onclick = () => {
+  const a = srvAction();
+  tuneNote = "";
+  tunePost(a.running && a.kind === "tune" ? "cancel" : "tune?role=" + $("#tuneRole").value);
 };
 
 /* ============ CONFIG ============ */
@@ -3772,16 +3875,21 @@ $("#btnMcpReload").onclick = loadMcpServers;
 $("#btnMcpSave").onclick = saveMcpServers;
 
 /* ============ LOG ============ */
+let logSeq = 0;
 async function loadLogs() {
   if (!$("#logsPage").classList.contains("on")) return;
+  const seq = ++logSeq;
   const j = await (await fetch(`/api/logs?name=${$("#logSel").value}&lines=300`)).json();
-  const box = $("#logBox");
+  if (seq !== logSeq) return;                         // superata (log cambiato o giro più recente)
+  const box = $("#logBox"), text = j.lines.join("\n");
+  if (box.textContent === text) return;               // niente di nuovo: la selezione resta
   const stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
-  box.textContent = j.lines.join("\n");
+  box.textContent = text;
   if (stick) box.scrollTop = box.scrollHeight;
 }
 $("#logSel").onchange = loadLogs;
-setInterval(() => { if ($("#logAuto").checked) loadLogs(); }, 3000);
+function pollLogs() { if (!document.hidden && $("#logAuto").checked) loadLogs(); }
+setInterval(pollLogs, 3000);
 $("#btnResearch").onclick = runResearch;
 $("#researchQuery").addEventListener("keydown", e => {
   if (e.key === "Enter") { e.preventDefault(); runResearch(); }

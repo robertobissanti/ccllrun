@@ -226,15 +226,22 @@ def lan_address():
         return ""
 
 
-async def http_json(url, timeout=2):
+PROBE_TIMEOUT = 2
+BUSY = "busy"         # connessione accettata ma nessuna risposta entro PROBE_TIMEOUT
+
+
+async def probe(url):
+    """(esito, json): esito = codice HTTP, BUSY se non risponde in tempo, None se e' giu'.
+    Un timeout NON e' "giu'": un processo morto rifiuta la connessione subito, uno
+    occupato (prefill, PDF nel proxy, Mac in swap) la accetta e tarda."""
     try:
-        async with ClientSession(timeout=ClientTimeout(total=timeout)) as s:
+        async with ClientSession(timeout=ClientTimeout(total=PROBE_TIMEOUT)) as s:
             async with s.get(url) as r:
-                if r.status != 200:
-                    return None
-                return await r.json(content_type=None)
+                return r.status, (await r.json(content_type=None) if r.status == 200 else None)
+    except asyncio.TimeoutError:
+        return BUSY, None
     except Exception:
-        return None
+        return None, None
 
 
 def pid_alive(pidfile):
@@ -250,6 +257,34 @@ def pid_alive(pidfile):
 # 2. SETUP DOCTOR + STATUS / diagnosi setup e stato server
 # ============================================================================
 # ---------------------------------------------------------------- /api/status
+LAST_SEEN = {}   # porta -> (pid, dati) dell'ultima risposta buona
+
+
+async def server_state(role, port, path):
+    """Stato vivo di un server: {up, busy, pid, data}. Sempre una lettura fresca; i dati
+    dell'ultima risposta buona (ctx, effort) tornano solo se il server e' occupato ed e'
+    ancora lo stesso processo, cioe' stessa porta e stesso pid."""
+    pid = pid_alive("proxy.pid" if role == "proxy" else f"llama-{role}.pid")
+    base = f"http://127.0.0.1:{port}"
+    code, data = await probe(base + path)
+    if path == "/props" and code not in (200, 503, BUSY, None):
+        # es. --api-key negli extra flags: /props e' protetto, /health no
+        code, data = await probe(base + "/health")
+    seen = LAST_SEEN.get(port)
+    if code == 200:
+        data = data if isinstance(data, dict) else {}
+        LAST_SEEN[port] = (pid, data)
+    elif code == BUSY:
+        known = seen is not None and seen[0] == pid
+        data = seen[1] if known and pid else {}
+        if not known and pid is None:      # mai visto su: porta occupata da altro
+            code = None
+    else:
+        LAST_SEEN.pop(port, None)
+        data = {}
+    return {"up": code in (200, BUSY), "busy": code == BUSY, "pid": pid, "data": data}
+
+
 async def api_status(request):
     cfg = load_config()
     backend = cfg.get("backend", "llama.cpp")
@@ -281,17 +316,23 @@ async def api_status(request):
     big_facts = gguf_facts(big_gguf) if backend == "llama.cpp" else []
     small_facts = gguf_facts(small_gguf) if backend == "llama.cpp" else []
 
+    llama_bin, claude_bin = shutil.which("llama-server"), shutil.which("claude")
+    mlx_bin = shutil.which(str(cfg.get("mlx_bin") or "mlx_lm.server"))
+    # legge l'indice e controlla ogni shard: una volta sola, e solo se serve
+    big_mlx_err = mlx_dir_error(big_mlx) if backend == "mlx-lm" else ""
+    small_mlx_err = mlx_dir_error(small_mlx) if backend == "mlx-lm" and small_mlx else ""
+
     def with_facts(detail, facts):
         return detail + "".join(f" · {f}" for f in facts) if facts else detail
 
     doctor = [
         check(backend == "llama.cpp" or backend == "mlx-lm", "backend", backend,
               "usa llama.cpp oppure mlx-lm", action={"kind": "config", "label": "Apri Impostazioni"}),
-        check(backend != "llama.cpp" or shutil.which("llama-server"), "llama-server", shutil.which("llama-server") or "non trovato nel PATH",
+        check(backend != "llama.cpp" or llama_bin, "llama-server", llama_bin or "non trovato nel PATH",
               "brew install llama.cpp", action={"kind": "copy", "label": "Copia install", "value": "brew install llama.cpp"}),
-        check(backend != "mlx-lm" or shutil.which(str(cfg.get("mlx_bin") or "mlx_lm.server")), "mlx-lm server", shutil.which(str(cfg.get("mlx_bin") or "mlx_lm.server")) or "non trovato nel PATH",
+        check(backend != "mlx-lm" or mlx_bin, "mlx-lm server", mlx_bin or "non trovato nel PATH",
               "pip install mlx-lm", warn=backend != "mlx-lm", action={"kind": "copy", "label": "Copia install", "value": "pip install mlx-lm"}),
-        check(shutil.which("claude"), "Claude Code", shutil.which("claude") or "non trovato nel PATH",
+        check(claude_bin, "Claude Code", claude_bin or "non trovato nel PATH",
               "npm install -g @anthropic-ai/claude-code", action={"kind": "copy", "label": "Copia install", "value": "npm install -g @anthropic-ai/claude-code"}),
         check((CC_DIR / "proxy.py").exists(), "proxy.py", str(CC_DIR / "proxy.py"),
               "copia proxy.py in ~/.ccllrun/", action={"kind": "start", "label": "Avvia stack"}),
@@ -303,16 +344,22 @@ async def api_status(request):
               big_emb and "scegli un modello generativo per big_gguf" or "imposta big_gguf in config.json", action={"kind": "config", "label": "Apri Impostazioni"}),
         check(backend != "llama.cpp" or (small_gguf and Path(small_gguf).is_file() and str(small_gguf).lower().endswith(".gguf") and not small_emb), "GGUF small", with_facts((small_emb and f"{small_gguf} — {small_emb}") or small_gguf or "non configurato", small_facts),
               small_emb and "scegli un modello generativo per small_gguf (l'embedding va in embed_gguf)" or "opzionale: small_gguf in config.json (o no_small: true)", warn=not small_emb, action={"kind": "config", "label": "Apri Impostazioni"}),
-        check(backend != "mlx-lm" or looks_like_mlx_dir(big_mlx), "MLX big", big_mlx or "non configurato",
-              mlx_dir_error(big_mlx) or "imposta big_mlx alla cartella del modello MLX", action={"kind": "config", "label": "Apri Impostazioni"}),
-        check(backend != "mlx-lm" or not small_mlx or looks_like_mlx_dir(small_mlx), "MLX small", small_mlx or "non configurato",
-              mlx_dir_error(small_mlx) or "opzionale: small_mlx alla cartella del modello MLX", warn=True, action={"kind": "config", "label": "Apri Impostazioni"}),
+        check(not big_mlx_err, "MLX big", big_mlx or "non configurato",
+              big_mlx_err or "imposta big_mlx alla cartella del modello MLX", action={"kind": "config", "label": "Apri Impostazioni"}),
+        check(not small_mlx_err, "MLX small", small_mlx or "non configurato",
+              small_mlx_err or "opzionale: small_mlx alla cartella del modello MLX", warn=True, action={"kind": "config", "label": "Apri Impostazioni"}),
         check(mmproj and Path(mmproj).is_file(), "mmproj (visione)", mmproj or "non trovato",
               "opzionale: scarica mmproj-*.gguf accanto al GGUF big", warn=True, action={"kind": "config", "label": "Apri Impostazioni"}),
     ] + ([
         check(Path(mmproj_small).is_file(), "mmproj small (visione)", mmproj_small,
               "file non trovato: correggi mmproj_small o svuotalo", warn=True, action={"kind": "config", "label": "Apri Impostazioni"}),
     ] if (mmproj_small := str(cfg.get("mmproj_small") or "")) not in ("", "off") and backend == "llama.cpp" else []) + [
+        check(False, f"template {role}", why,
+              f"il launcher lo ignora e usa quello del GGUF: togli --chat-template-file da extra_{role}_flags",
+              warn=True, action={"kind": "config", "label": "Apri Impostazioni"})
+        for role, gguf in (("big", big_gguf), ("small", small_gguf))
+        if backend == "llama.cpp" and (why := template_problem(gguf, cfg.get(f"extra_{role}_flags")))
+    ] + [
         check(CONFIG_FILE.exists() and "_config_error" not in cfg, "config.json",
               cfg.get("_config_error") or str(CONFIG_FILE),
               "crea ~/.ccllrun/config.json (vedi config.example.json)", warn=not CONFIG_FILE.exists(), action={"kind": "config", "label": "Apri Impostazioni"}),
@@ -322,39 +369,29 @@ async def api_status(request):
     ]
 
     big_port, small_port, proxy_port = (int(cfg.get(k, DEFAULTS[k])) for k in ("big_port", "small_port", "proxy_port"))
-    small_props = None
-    if backend == "mlx-lm":
-        big_health, small_health = await asyncio.gather(
-            http_json(f"http://127.0.0.1:{big_port}/v1/models"),
-            http_json(f"http://127.0.0.1:{small_port}/v1/models"))
-        big_props = None
-    else:
-        big_health, big_props = await asyncio.gather(
-            http_json(f"http://127.0.0.1:{big_port}/health"),
-            http_json(f"http://127.0.0.1:{big_port}/props"),
-        )
-        small_health, small_props = await asyncio.gather(
-            http_json(f"http://127.0.0.1:{small_port}/health"),
-            http_json(f"http://127.0.0.1:{small_port}/props"),
-        )
-    proxy_up = await http_json(f"http://127.0.0.1:{proxy_port}/v1/models") is not None
-
     embed_port = int(cfg.get("embed_port", DEFAULTS["embed_port"]))
-    embed_health = None
+    # Una richiesta per server, tutte insieme. /props basta anche come controllo di salute
+    # (503 durante il caricamento, come /health); il proxy risponde da se' su /health,
+    # senza passare dal modello grande.
+    model_path = "/v1/models" if backend == "mlx-lm" else "/props"
+    probes = [server_state("big", big_port, model_path), server_state("small", small_port, model_path),
+              server_state("proxy", proxy_port, "/health")]
     if backend == "llama.cpp" and embed_gguf:
-        embed_health = await http_json(f"http://127.0.0.1:{embed_port}/health")
+        probes.append(server_state("embed", embed_port, "/health"))
+    big, small, proxy, *embed = await asyncio.gather(*probes)
+    big_props, small_props = big["data"], small["data"]
 
     servers = {
-        "big": {"up": big_health is not None, "port": big_port, "alias": cfg.get("model_big"),
-                "pid": pid_alive("llama-big.pid"),
-                "ctx": (big_props or {}).get("default_generation_settings", {}).get("n_ctx"),
+        "big": {"up": big["up"], "busy": big["busy"], "port": big_port, "alias": cfg.get("model_big"),
+                "pid": big["pid"],
+                "ctx": big_props.get("default_generation_settings", {}).get("n_ctx"),
                 "reasoning_effort": cfg.get("reasoning_effort") or "",
                 "effort_levels": effort_levels(cfg, big_props), "spec_mtp": bool(cfg.get("spec_mtp")),
                 "facts": big_facts,
-                "model_path": (big_props or {}).get("model_path") or (big_mlx if backend == "mlx-lm" else big_gguf)},
-        "small": {"up": small_health is not None, "port": small_port, "alias": cfg.get("model_small"),
-                  "pid": pid_alive("llama-small.pid"),
-                  "ctx": (small_props or {}).get("default_generation_settings", {}).get("n_ctx"),
+                "model_path": big_props.get("model_path") or (big_mlx if backend == "mlx-lm" else big_gguf)},
+        "small": {"up": small["up"], "busy": small["busy"], "port": small_port, "alias": cfg.get("model_small"),
+                  "pid": small["pid"],
+                  "ctx": small_props.get("default_generation_settings", {}).get("n_ctx"),
                   "batch": (sb := cfg.get("batch_small") or cfg.get("batch", DEFAULTS.get("batch"))),
                   "ubatch": cfg.get("ubatch_small") or sb,
                   "parallel": cfg.get("parallel_small") or cfg.get("parallel", DEFAULTS.get("parallel")),
@@ -362,20 +399,21 @@ async def api_status(request):
                                   if cfg.get("cache_reuse_small") in (None, "") else cfg["cache_reuse_small"]),
                   "reasoning_effort": cfg.get("reasoning_effort_small") or cfg.get("reasoning_effort") or "",
                   "facts": small_facts,
-                  "model_path": (small_props or {}).get("model_path") or (small_mlx if backend == "mlx-lm" else small_gguf)},
-        "proxy": {"up": proxy_up, "port": proxy_port, "pid": pid_alive("proxy.pid")},
+                  "model_path": small_props.get("model_path") or (small_mlx if backend == "mlx-lm" else small_gguf)},
+        "proxy": {"up": proxy["up"], "busy": proxy["busy"], "port": proxy_port, "pid": proxy["pid"]},
     }
-    if backend == "llama.cpp" and embed_gguf:
-        servers["embed"] = {"up": embed_health is not None, "port": embed_port,
+    if embed:
+        servers["embed"] = {"up": embed[0]["up"], "busy": embed[0]["busy"], "port": embed_port,
                             "alias": cfg.get("model_embed", DEFAULTS["model_embed"]),
-                            "pid": pid_alive("llama-embed.pid"), "model_path": embed_gguf}
+                            "pid": embed[0]["pid"], "model_path": embed_gguf}
     return web.json_response({"doctor": doctor, "servers": servers, "config": cfg,
                               "studio": {"host": STUDIO_HOST, "port": STUDIO_PORT,
                                          "lan_enabled": STUDIO_HOST == "0.0.0.0",
                                          "lan_address": lan_address(),
                                          "platform": sys.platform,
                                          "native": IS_MAC,
-                                         "action": action_snapshot()}})
+                                         "action": action_snapshot(),
+                                         "tune": {k: TUNE[k] for k in ("role", "result", "saved")}}})
 
 
 # ============================================================================
@@ -468,7 +506,7 @@ def action_snapshot():
 async def run_server_action(kind, steps):
     global STACK_STARTED_BY_STUDIO
     initial = {"start": "avvio in corso...", "stop": "arresto in corso...",
-               "restart": "riavvio in corso..."}.get(kind, "azione in corso...")
+               "restart": "riavvio in corso...", "tune": "taratura in corso..."}.get(kind, "azione in corso...")
     SERVER_ACTION.update({"kind": kind, "running": True, "output": initial, "ok": None})
     ok = True
     output = [initial]
@@ -488,7 +526,9 @@ async def run_server_action(kind, steps):
                 # Le righe di stdout arrivano in streaming: la UI (polling di
                 # /api/status) mostra il progresso reale del caricamento.
                 def on_line(line, _out=output):
-                    if line.strip():
+                    if kind == "tune" and line.startswith("{"):
+                        TUNE["result"] = json.loads(line)     # ultima riga: il risultato
+                    elif line.strip():
                         _out.append(line)
                         SERVER_ACTION.update({"output": "\n".join(_out)})
                 code, out = await run_ccllrun(*args, on_line=on_line, **opts)
@@ -526,6 +566,8 @@ async def run_server_action(kind, steps):
                 lock_fh.close()
             except OSError:
                 pass
+        if kind == "tune" and not ok:
+            TUNE["result"] = None
         SERVER_ACTION.update({"kind": kind, "running": False,
                               "output": "\n".join(output), "ok": ok})
 
@@ -536,14 +578,33 @@ STEP_SERVERS = (("servers",), {"idle_timeout": 90})
 STEP_STOP = (("stop",), {"timeout": 20})
 
 CURRENT_ACTION_TASK = None  # task asyncio dell'azione in corso, per /api/cancel
+CLEANING = False            # avvio annullato, `ccllrun stop` ancora in corso: niente nuove azioni
+CANCELLED_TASK = None       # ultimo task annullato: un secondo cancel() ne fermerebbe la pulizia
 
 
 def start_server_action(kind, steps):
     global CURRENT_ACTION_TASK
-    if SERVER_ACTION.get("running"):
+    if SERVER_ACTION.get("running") or CLEANING:
         return False
-    CURRENT_ACTION_TASK = asyncio.create_task(run_server_action(kind, steps))
+    # Prenotata subito, non quando il task parte: due richieste insieme non passano entrambe.
+    SERVER_ACTION.update({"kind": kind, "running": True, "output": "", "ok": None})
+    task = CURRENT_ACTION_TASK = asyncio.create_task(run_server_action(kind, steps))
+
+    def release(done):      # annullato prima di partire: il suo finally non e' mai girato
+        if CURRENT_ACTION_TASK is done and SERVER_ACTION["running"]:
+            SERVER_ACTION.update({"running": False, "ok": False})
+    task.add_done_callback(release)
     return True
+
+
+async def cancel_action(task):
+    """Annulla l'azione e ne attende la pulizia (SIGTERM, poi SIGKILL). Chi arriva secondo
+    attende soltanto: un altro cancel() interromperebbe la pulizia e lascerebbe orfani."""
+    global CANCELLED_TASK
+    if CANCELLED_TASK is not task:
+        CANCELLED_TASK = task
+        task.cancel()
+    await asyncio.wait([task])
 
 
 async def _stack_action(request, kind, steps, started_msg, busy_msg):
@@ -551,6 +612,8 @@ async def _stack_action(request, kind, steps, started_msg, busy_msg):
     require_csrf(request)
     if not Path(CCLLRUN_BIN).is_file():
         return web.json_response({"ok": False, "error": f"script non trovato: {CCLLRUN_BIN}"}, status=500)
+    if SERVER_ACTION["running"] and SERVER_ACTION["kind"] == "tune":
+        busy_msg = "taratura in corso: annullala prima"
     started = start_server_action(kind, steps)
     return web.json_response({"ok": True, "accepted": started,
                               "output": started_msg if started else busy_msg})
@@ -572,19 +635,73 @@ async def api_cancel(request):
     """Annulla l'avvio/riavvio in corso: cancella il task (run_ccllrun uccide
     il process group del bash) e poi esegue `ccllrun stop` per pulire pid file
     e porte. Uno stop in corso non si annulla."""
+    global CLEANING
     require_csrf(request)
     task = CURRENT_ACTION_TASK
     if not SERVER_ACTION.get("running") or task is None or task.done():
         return web.json_response({"ok": True, "output": "nessuna azione da annullare"})
     if SERVER_ACTION.get("kind") == "stop":
         return web.json_response({"ok": False, "output": "un arresto non si puo' annullare"}, status=409)
-    task.cancel()
-    with contextlib.suppress(asyncio.CancelledError):
-        await task
-    code, out = await run_ccllrun("stop", timeout=20)
-    msg = SERVER_ACTION.get("output", "") + "\n[ccllrun Studio] avvio annullato, server fermati"
-    SERVER_ACTION.update({"running": False, "ok": False, "output": msg.strip()})
+    kind = SERVER_ACTION["kind"]             # prima dell'attesa: dopo puo' essere partita un'altra azione
+    if kind == "tune":      # nessun server avviato: niente da fermare
+        await cancel_action(task)
+        return web.json_response({"ok": True, "output": "taratura annullata"})
+    if CANCELLED_TASK is task:      # ferma i server chi ha annullato per primo
+        await cancel_action(task)
+        return web.json_response({"ok": True, "output": "annullamento gia' in corso"})
+    CLEANING = True         # un avvio accettato adesso verrebbe fermato dallo stop qui sotto
+    try:
+        await cancel_action(task)
+        code, out = await run_ccllrun("stop", timeout=20)
+        msg = SERVER_ACTION.get("output", "") + "\n[ccllrun Studio] avvio annullato, server fermati"
+        SERVER_ACTION.update({"running": False, "ok": False, "output": msg.strip()})
+    finally:
+        CLEANING = False
     return web.json_response({"ok": code == 0, "output": "avvio annullato, server fermati"})
+
+
+# Taratura di ubatch (`ccllrun tune`): misura e salvataggio sono due richieste distinte.
+# TUNE = ultima taratura: ruolo, risultato e chiavi della config con cui e' stata fatta.
+TUNE = {"role": None, "result": None, "saved": False, "keys": {}}
+
+
+def tune_keys(role):
+    cfg = load_config()
+    return {k: cfg.get(k) for k in ("backend", "llama_bin", "kv_type", "ngl", "batch", "batch_small", "ubatch",
+                                    "ubatch_small", "big_gguf", "small_gguf", f"extra_{role}_flags")}
+
+
+async def api_tune(request):
+    require_csrf(request)
+    role = request.query.get("role")
+    if role not in ("big", "small"):
+        return web.json_response({"ok": False, "error": "ruolo non valido"}, status=400)
+    if SERVER_ACTION["running"]:
+        return web.json_response({"ok": False, "error": "un'altra azione e' in corso"}, status=409)
+    TUNE.update({"role": role, "result": None, "saved": False, "keys": tune_keys(role)})
+    return await _stack_action(request, "tune", [(("tune", role, "--json"), {"idle_timeout": 90})],
+                               "taratura avviata", "azione gia' in corso")
+
+
+async def api_tune_save(request):
+    """Salva l'ultimo risultato: il valore viene dal server, mai dalla richiesta."""
+    require_csrf(request)
+    result, role = TUNE["result"], TUNE["role"]
+    if SERVER_ACTION["running"] or not (result and result["updates"]) or TUNE["saved"]:
+        return web.json_response({"ok": False, "error": "nessun risultato da salvare"}, status=409)
+    if tune_keys(role) != TUNE["keys"]:
+        return web.json_response({"ok": False, "error": "la configurazione e' cambiata dopo la misura: "
+                                                        "ripeti la taratura"}, status=409)
+    TUNE["saved"] = True          # subito: un secondo clic non deve riscrivere la copia di sicurezza
+    code, out = await run_ccllrun("tune", role, "--apply", str(result["choice"]), timeout=20)
+    if code and TUNE["result"] is result:     # intanto puo' essere partita un'altra taratura
+        TUNE["saved"] = False
+    text = out.decode(errors="replace").strip()
+    return web.json_response({"ok": code == 0, "output" if code == 0 else "error": text},
+                             status=200 if code == 0 else 500)
+
+
+RELAUNCH_TASK = None   # riferimento al task: senza, il GC potrebbe raccoglierlo
 
 
 async def api_relaunch(request):
@@ -593,11 +710,18 @@ async def api_relaunch(request):
     e la nuova istanza rilegge la config — e' cosi' che il toggle LAN cambia
     bind senza chiudere l'app. Lo stack llama resta attivo: l'autostart lo
     trova gia' coerente e non ricarica i modelli."""
+    global RELAUNCH_TASK
     require_csrf(request)
-    loop = asyncio.get_event_loop()
-    # Piccolo ritardo per consegnare la risposta HTTP prima dell'exec.
-    loop.call_later(0.4, os.execv, sys.executable,
-                    [sys.executable, os.path.abspath(__file__)])
+
+    async def relaunch():
+        await asyncio.sleep(0.4)      # consegna la risposta HTTP prima dell'exec
+        while CLEANING or SERVER_ACTION["running"] and SERVER_ACTION["kind"] == "tune":
+            if CLEANING:        # lo stop in corso fermerebbe i server della nuova istanza
+                await asyncio.sleep(0.1)
+            else:               # l'exec la lascerebbe orfana
+                await cancel_action(CURRENT_ACTION_TASK)
+        os.execv(sys.executable, [sys.executable, os.path.abspath(__file__)])
+    RELAUNCH_TASK = asyncio.create_task(relaunch())
     return web.json_response({"ok": True, "output": "riavvio di Studio in corso..."})
 
 
@@ -1045,7 +1169,9 @@ async def api_claude(request):
     add_dirs = _clean_dirs(data.get("add_dirs"))
 
     cfg = load_config()
-    if await http_json(f"http://127.0.0.1:{cfg['proxy_port']}/v1/models") is None:
+    # qui serve la catena intera (proxy -> modello grande); occupato non vuol dire fermo
+    code, _ = await probe(f"http://127.0.0.1:{cfg['proxy_port']}/v1/models")
+    if code != 200 and not (code == BUSY and pid_alive("proxy.pid")):
         return web.json_response({"ok": False,
             "error": "proxy fermo: avvia i server da Sistema → Stato"}, status=409)
 
@@ -1676,10 +1802,6 @@ def mlx_dir_error(path):
     return ""
 
 
-def looks_like_mlx_dir(path):
-    return not mlx_dir_error(path)
-
-
 _PROFILE_CACHE = {}   # (path, mtime_ns, size) -> profile
 
 
@@ -1714,6 +1836,17 @@ def gguf_is_embedding(path):
     if not gguf_profile(path).get("embedding"):
         return ""
     return "è un modello di embedding, non può servire la chat (usalo in embed_gguf)"
+
+
+def template_problem(path, flags):
+    """Why the --chat-template-file in the extra flags does not fit the GGUF, or "".
+    The launcher drops it with the same rule (ggufinfo.template_mismatch).
+    Perche' il template negli extra flags non va bene per il GGUF, altrimenti ""."""
+    template = ggufinfo.flag_template(flags) if ggufinfo else ""
+    if not template:
+        return ""
+    why = ggufinfo.template_mismatch(gguf_profile(path).get("turn_markers"), template)
+    return f"{template}: è di un altro tipo di modello ({why})" if why else ""
 
 
 def gguf_facts(path):
@@ -2193,6 +2326,8 @@ def main():
     app.router.add_post("/api/stop", api_stop)
     app.router.add_post("/api/restart", api_restart)
     app.router.add_post("/api/cancel", api_cancel)
+    app.router.add_post("/api/tune", api_tune)
+    app.router.add_post("/api/tune/save", api_tune_save)
     app.router.add_post("/api/relaunch", api_relaunch)
     app.router.add_post("/api/launch", api_launch)
     app.router.add_post("/api/claude", api_claude)

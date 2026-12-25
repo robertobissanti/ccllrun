@@ -207,6 +207,9 @@ Opzioni:
   --no-subagent-small    i subagent ereditano il modello della conversazione
   servers                avvia solo lo stack (big+small+proxy) ed esce
   stop                   ferma i server
+  tune [big|small]       misura la velocita' di prefill al variare di ubatch (llama.cpp,
+                         a stack spento, qualche minuto) e propone il valore migliore;
+                         chiede prima di salvare (--save: salva senza chiedere)
   logs [big|small|proxy] segui il log indicato (tail -f, default: big)
   --help-ccllrun         questo aiuto
 
@@ -268,7 +271,15 @@ if [[ "${CLAUDE_ARGS[0]:-}" == "logs" ]]; then
   esac
 fi
 
+# What `ccllrun tune` measures: it saves only if env and CLI left the file's values alone.
+# Cio' che `ccllrun tune` misura: salva solo se ambiente e CLI non scavalcano il file.
+tune_inputs() {
+  printf '%s|' "$BACKEND" "$LLAMA_BIN" "$BIG_GGUF" "$SMALL_GGUF" "$KV_TYPE" "$NGL" "$BATCH" "$BATCH_SMALL" \
+    "$UBATCH" "$UBATCH_SMALL" "$EXTRA_BIG_FLAGS" "$EXTRA_SMALL_FLAGS"
+}
+
 apply_config "$CONFIG_FILE"
+FILE_TUNE_INPUTS="$(tune_inputs)"
 apply_env
 for ov in ${CLI_OVERRIDES[@]+"${CLI_OVERRIDES[@]}"}; do
   printf -v "${ov%%=*}" '%s' "${ov#*=}"
@@ -455,7 +466,7 @@ configure_upstreams() {
 
 # Reads GGUF metadata via ggufinfo.py into GGUF_* variables (empty = unknown).
 # Legge i metadati GGUF via ggufinfo.py nelle variabili GGUF_* (vuoto = ignoto).
-GGUF_VARS="OK ARCH NAME EMBEDDING PRE_TOKENIZER PRETOK_OVERRIDE TEMP TOP_P TOP_K MIN_P MTP_LAYERS CONTEXT_LENGTH CHAT_TEMPLATE"
+GGUF_VARS="OK ARCH NAME EMBEDDING PRE_TOKENIZER PRETOK_OVERRIDE TEMP TOP_P TOP_K MIN_P MTP_LAYERS CONTEXT_LENGTH CHAT_TEMPLATE TURN_MARKERS"
 gguf_load() {  # gguf_load <path>
   local v
   for v in $GGUF_VARS; do printf -v "GGUF_$v" '%s' ""; done
@@ -497,6 +508,28 @@ pretok_flags() {  # pretok_flags <label> <extra-flags-string>
   [[ -n "$GGUF_PRETOK_OVERRIDE" ]] || return 0
   case " $2 " in *tokenizer.ggml.pre*) return 0 ;; esac
   PRETOK_FLAGS=(--override-kv "tokenizer.ggml.pre=str:$GGUF_PRETOK_OVERRIDE")
+}
+
+# Drop a --chat-template-file written for another model family (e.g. Qwen's on Gemma 4:
+# the answer ends up in the thinking block, the caller gets no text). llama.cpp then
+# uses the template inside the GGUF. Result in FIT_EXTRA (GGUF_* must be loaded).
+# Toglie un --chat-template-file scritto per un'altra famiglia di modelli (es. Qwen su
+# Gemma 4: risposta nel blocco thinking, testo vuoto): resta il template del GGUF.
+FIT_EXTRA=()
+fit_template() {  # fit_template <config-key> <flags...>
+  local key="$1" why; shift
+  FIT_EXTRA=()
+  while (( $# )); do
+    if [[ "$1" == "--chat-template-file" && $# -ge 2 ]]; then
+      why="$(python3 "$GGUFINFO" template "$GGUF_TURN_MARKERS" "$2" 2>/dev/null)"
+      if [[ -n "$why" ]]; then
+        echo "[ccllrun] attenzione: template di $key ignorato, e' di un altro tipo di modello ($why): $2" >&2
+        echo "[ccllrun] uso il template incorporato nel GGUF; togli --chat-template-file da $key." >&2
+        shift 2; continue
+      fi
+    fi
+    FIT_EXTRA+=("$1"); shift
+  done
 }
 
 # Explain a missing binary with an install hint per OS. / Spiega un binario mancante.
@@ -559,6 +592,38 @@ case "${CLAUDE_ARGS[0]:-}" in
     kill_stack_ports TERM
     echo "[ccllrun] server fermati."
     exit 0 ;;
+  tune)
+    # Explicit action only, never at startup: it takes minutes. exec: Studio's cancel
+    # signals the process group and tune.py must be the one to stop llama-bench.
+    # Solo azione esplicita, mai all'avvio: dura minuti. exec: l'annullamento di Studio
+    # segnala il process group e tocca a tune.py fermare llama-bench.
+    if [[ "$BACKEND" != "llama.cpp" ]]; then
+      echo "[ccllrun] tune vale solo per il backend llama.cpp (qui: $BACKEND): mlx_lm.server non ha ubatch." >&2
+      exit 2
+    fi
+    if [[ ! -f "$SELF_DIR/tune.py" || ! -f "$SELF_DIR/ggufinfo.py" ]]; then
+      echo "[ccllrun] mancano tune.py o ggufinfo.py accanto allo script ($SELF_DIR)" >&2
+      exit 1
+    fi
+    TUNE_ARGS=(--config "$CONFIG_FILE" --llama-bin "$LLAMA_BIN" --ngl "$NGL" --batch-small="$BATCH_SMALL")
+    [[ "$(tune_inputs)" == "$FILE_TUNE_INPUTS" ]] || TUNE_ARGS+=(--overridden)
+    TUNE_ROLE=big
+    for a in "${CLAUDE_ARGS[@]}"; do [[ "$a" == "small" ]] && TUNE_ROLE=small; done
+    # Same values as the server command lines below (the small has no KV type flag: f16).
+    # Stessi valori dei comandi dei server (lo small non ha flag sul tipo di KV: f16).
+    if [[ "$TUNE_ROLE" == "small" ]]; then
+      if [[ "$NO_SMALL" == "1" || -z "$SMALL_GGUF" || "$SMALL_GGUF" == "$BIG_GGUF" ]]; then
+        echo "[ccllrun] il modello small non e' configurato o e' disattivato." >&2
+        exit 1
+      fi
+      SMALL_BATCH="${BATCH_SMALL:-$BATCH}"
+      TUNE_ARGS+=(--model "$SMALL_GGUF" --batch "$SMALL_BATCH" --ubatch "${UBATCH_SMALL:-$SMALL_BATCH}"
+        --kv f16 --extra="$EXTRA_SMALL_FLAGS" --mmproj "${MMPROJ_SMALL:-off}")
+    else
+      TUNE_ARGS+=(--model "$BIG_GGUF" --batch "$BATCH" --ubatch "${UBATCH:-$BATCH}"
+        --kv "$KV_TYPE" --extra="$EXTRA_BIG_FLAGS" --mmproj "$MMPROJ")
+    fi
+    exec python3 "$SELF_DIR/tune.py" "${CLAUDE_ARGS[@]:1}" "${TUNE_ARGS[@]}" ;;
 esac
 
 # "servers" starts big+small+proxy in the background and exits; Studio uses this.
@@ -667,6 +732,8 @@ else
     fi
     reject_embedding big_gguf "$BIG_GGUF"
     BIG_EXTRA=(); read -r -d '' -a BIG_EXTRA <<< "$EXTRA_BIG_FLAGS" || true  # all lines / tutte le righe
+    fit_template extra_big_flags ${BIG_EXTRA[@]+"${BIG_EXTRA[@]}"}
+    BIG_EXTRA=(${FIT_EXTRA[@]+"${FIT_EXTRA[@]}"})
 
     # Sampling: GGUF recommended values when present, else the historical defaults.
     # Sampling: valori consigliati dal GGUF se presenti, altrimenti i default storici.
@@ -715,9 +782,11 @@ else
   # ---------- small llama.cpp ----------
   if [[ -n "$SMALL_UPSTREAM" && "$(health "$SMALL_PORT")" != "200" ]]; then
     require_bin "$LLAMA_BIN" llama
-    GGUF_PRETOK_OVERRIDE=""; GGUF_PRE_TOKENIZER=""
+    GGUF_PRETOK_OVERRIDE=""; GGUF_PRE_TOKENIZER=""; GGUF_TURN_MARKERS=""
     [[ -f "$SMALL_GGUF" ]] && reject_embedding small_gguf "$SMALL_GGUF"
     SMALL_EXTRA=(); read -r -d '' -a SMALL_EXTRA <<< "$EXTRA_SMALL_FLAGS" || true  # all lines / tutte le righe
+    fit_template extra_small_flags ${SMALL_EXTRA[@]+"${SMALL_EXTRA[@]}"}
+    SMALL_EXTRA=(${FIT_EXTRA[@]+"${FIT_EXTRA[@]}"})
     pretok_flags "$MODEL_SMALL" "$EXTRA_SMALL_FLAGS"
     reasoning_flags "${REASONING_EFFORT_SMALL:-$REASONING_EFFORT}" reasoning_effort_small
 

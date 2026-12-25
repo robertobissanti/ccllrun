@@ -13,6 +13,8 @@ Why / Perche':
 CLI:
   python3 ggufinfo.py profile <file.gguf>   -> JSON profile (see `profile()`)
   python3 ggufinfo.py env <file.gguf>       -> shell-safe KEY=value lines (for `eval`)
+  python3 ggufinfo.py template "<markers>" <file.jinja>
+      -> why the template does not fit a model with those markers (empty = fits)
 
 Exit code is always 0; an unreadable file yields an empty profile ("ok": false).
 Il codice di uscita e' sempre 0; un file illeggibile produce un profilo vuoto ("ok": false).
@@ -109,12 +111,45 @@ def embedding_reason(meta):
     return ""
 
 
+# Tokens that open a turn, one group per template family. / Token che aprono un turno.
+TURN_MARKERS = ("<|im_start|>", "<|turn>", "<start_of_turn>", "<|start_header_id|>",
+                "[INST]", "<|start|>", "<|user|>", "<\uff5cUser\uff5c>")
+
+
+def turn_markers(template):
+    """Turn markers found in a chat template. / Marcatori di turno di un template."""
+    return {m for m in TURN_MARKERS if m in str(template or "")}
+
+
+def template_mismatch(gguf_markers, template_path):
+    """Reason if the external chat template belongs to another model family, else "".
+    A Qwen template on Gemma 4 leaves the whole answer in the thinking block. Only a
+    sure case counts: both sides have known markers and none in common.
+    Motivo se il template esterno e' di un'altra famiglia di modelli, altrimenti ""."""
+    try:
+        text = Path(template_path).expanduser().read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    own, other = set(gguf_markers or ()), turn_markers(text)
+    if not own or not other or own & other:
+        return ""
+    return f"usa {' '.join(sorted(other))}, il modello {' '.join(sorted(own))}"
+
+
+def flag_template(flags):
+    """Path given to --chat-template-file in an extra-flags string (last wins), or ""."""
+    words = str(flags or "").split()
+    found = [b for a, b in zip(words, words[1:]) if a == "--chat-template-file"]
+    return found[-1] if found else ""
+
+
 def profile(path):
     """High-level facts used to compose llama-server flags and the setup doctor.
     Fatti di alto livello usati per comporre i flag di llama-server e il setup doctor."""
     out = {"ok": False, "arch": "", "name": "", "embedding": "", "pre_tokenizer": "",
            "pretok_override": "", "temp": None, "top_p": None, "top_k": None,
-           "min_p": None, "mtp_layers": 0, "context_length": 0, "chat_template": False}
+           "min_p": None, "mtp_layers": 0, "context_length": 0, "chat_template": False,
+           "turn_markers": []}
     try:
         meta = read_metadata(path)
     except Exception:
@@ -135,6 +170,7 @@ def profile(path):
         "mtp_layers": int(meta.get(f"{arch}.nextn_predict_layers", 0) or 0),
         "context_length": int(meta.get(f"{arch}.context_length", 0) or 0),
         "chat_template": "tokenizer.chat_template" in meta,
+        "turn_markers": sorted(turn_markers(meta.get("tokenizer.chat_template"))),
     })
     # Round floats stored as float32 (0.949999988 -> 0.95) for readable flags.
     # Arrotonda i float32 (0.949999988 -> 0.95) per flag leggibili.
@@ -152,10 +188,15 @@ def _env_lines(prof):
             v = "1" if v else ""
         elif v is None:
             v = ""
+        elif isinstance(v, list):
+            v = " ".join(v)
         yield f"GGUF_{k.upper()}={shlex.quote(str(v))}"
 
 
 def main(argv):
+    if len(argv) == 4 and argv[1] == "template":
+        print(template_mismatch(argv[2].split(), argv[3]))
+        return 0
     if len(argv) != 3 or argv[1] not in ("profile", "env"):
         print(__doc__.strip(), file=sys.stderr)
         return 0

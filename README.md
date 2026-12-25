@@ -172,6 +172,7 @@ Anything ccllrun doesn't recognize is passed through to `claude`.
 | `ccllrun` | starts big + small + proxy (if not already up) and opens Claude Code |
 | `ccllrun servers` | starts the stack only, without Claude Code (used by Studio) |
 | `ccllrun stop` | stops llama-servers and proxy (pidfiles + port fallback) |
+| `ccllrun tune [big\|small]` | measures prefill speed for several `ubatch` values and proposes the best one ([details](#tuning-ubatch)) |
 | `ccllrun logs [big\|small\|proxy]` | follows the given log (`tail -f`, default: `big`) |
 | `ccllrun --help-ccllrun` | help |
 | `ccllrun doctor` / `mcp` / `config` / `update` / `install` / `setup-token` / `--version` / `--help` | passed straight to `claude` without starting the servers |
@@ -258,7 +259,8 @@ The app is **not distributed pre-built**: you compile it yourself with `make`. T
 - **Markdown** in replies (toggle in Config → Studio); copying always returns the original markdown.
 - **LaTeX math** in replies through vendored MathJax (`$...$`, `$$...$$`, `\(...\)`, `\[...\]`), rendered offline as SVG.
 - **Slash commands** with autocomplete: `/context`, `/memory`, `/compact`, `/cost`, `/init`, plus the project's custom commands.
-- **Status**: Start/Stop toggle + Restart, server health cards, setup doctor with remedies.
+- **Status**: Start/Stop toggle + Restart, server health cards, setup doctor with remedies. A server that is alive but slow to answer shows as *occupato* (busy), not as stopped. The page refreshes every 4 s (every second while starting or stopping) and pauses while the window is hidden.
+- **Prefill tuning** (Status page): runs `ccllrun tune` with progress, a results table and a separate *Save* button ([details](#tuning-ubatch)).
 - **Server MCP**: graphical or raw-JSON editor for `~/.ccllrun/mcp_servers.json` (Studio-only extra servers). The global servers from `~/.claude.json` — which every Claude Code session loads, Studio chats included — are shown below in a **read-only** card: they are managed with `claude mcp` from the terminal, and `~/.claude.json` stays the single source of truth. A Studio server with the same name as a global one shows a warning, since it overrides the global definition in Studio chats. Local command MCPs and remote URL MCPs are injected into the next Studio chat without restarting the stack. With LAN access enabled, all remote users share the same server-side MCP configuration and permissions.
 - **Config**: graphical (or raw JSON) editor for `~/.ccllrun/config.json`, with Basic/Advanced sections, localized labels/tooltips (`it`, `en`, `es`, `fr`, `de`, `pt`) and explicit units for token/slot values. The UI uses "large LLM" and "small LLM" labels even though the underlying config keys remain `big` and `small`. After changing server parameters: Restart.
 - **Live logs** for big/small/proxy.
@@ -318,7 +320,7 @@ Precedence (weakest to strongest): **built-in defaults → `~/.ccllrun/config.js
 | `model_embed` | — | — | `embed` | API alias of the embedding model |
 | `llama_bin` | `ccllrun_LLAMA_BIN` | — | `llama-server` | llama-server binary |
 | `extra_big_flags` | — | — | `""` | extra flags for the big server, e.g. `"--mlock --kv-unified"` |
-| `extra_small_flags` | — | — | `""` | extra flags for the small server, e.g. `"--jinja"` (required for subagent tool calling on llama.cpp) |
+| `extra_small_flags` | — | — | `""` | extra flags for the small server, e.g. `"--jinja"` (required for subagent tool calling on llama.cpp). A `--chat-template-file` written for another model family (e.g. Qwen on Gemma 4, which returns empty answers) is dropped with a warning; same for `extra_big_flags` |
 | `cc_auto_compact_window` | — | — | 115000 | Claude Code auto-compact threshold (keep it **below `ctx_big`**) |
 | `cc_max_output_tokens` | — | — | 32000 | Claude Code max output |
 | `cc_tool_search` | — | — | `false` | enable Claude Code tool search (faster prefill with many MCP servers; startup option) |
@@ -349,9 +351,9 @@ The config table above is a flat list; this section explains the reasoning behin
 
 **Right-sized context (`cc_auto_compact_window`).** Claude Code assumes a 1M window for a model id it doesn't recognize (200k before v2.1.323); with llama.cpp ccllrun also declares the real one (`CLAUDE_CODE_MAX_CONTEXT_TOKENS` = `ctx_big`). A local model with a smaller context would fill past its limit and crash Metal out of memory. This key makes Claude Code compact the conversation *before* it hits the wall — keep it below `ctx_big`. It's the difference between a graceful compaction and a hard GPU crash.
 
-**Two backends, one interface.** ccllrun runs either GGUF files via `llama.cpp` or MLX directories via `mlx_lm.server`, selected by `backend`. GGUF and MLX models are configured separately (`*_gguf` vs `*_mlx`) and only the active backend's settings are validated. The `batch`/`ubatch`/`cache_reuse` knobs are **llama.cpp-only** — `mlx_lm.server` has no such flags (its batch is dynamic and context comes from the model), so on MLX the only context lever is `ctx_small` plus `cc_auto_compact_window`. The proxy also bridges MLX's quirks: it recovers tool calls that the MLX server emits as plain text and avoids streaming tool-parsing that would discard them, so tool use works the same on both backends.
+**Two backends, one interface.** ccllrun runs either GGUF files via `llama.cpp` or MLX directories via `mlx_lm.server`, selected by `backend`. GGUF and MLX models are configured separately (`*_gguf` vs `*_mlx`) and only the active backend's settings are validated. The `batch`/`ubatch`/`cache_reuse` knobs are **llama.cpp-only** — `mlx_lm.server` has no such flags (its batch is dynamic and context comes from the model), so on MLX the only context lever is `ctx_small` plus `cc_auto_compact_window`. The proxy also bridges MLX's quirks: it streams thinking and text as they are generated, recovers tool calls that the MLX server emits as plain text (even split across chunks) and forwards every tool call whole at the end of the turn, so tool use works the same on both backends.
 
-**Documents and vision.** `pdf_mode` decides how `document` blocks reach a text-only local model: `text` extracts text, `image` rasterizes pages, `hybrid` extracts text and only rasterizes when there's too little of it (`CCRUN_PDF_TEXT_MIN`). Images and screenshots work when an `mmproj-*.gguf` projector sits next to the big GGUF — without it, vision input is dropped with a clear message instead of failing.
+**Documents and vision.** `pdf_mode` decides how `document` blocks reach a text-only local model: `text` extracts text, `image` rasterizes pages, `hybrid` extracts text and only rasterizes when there's too little of it (`CCRUN_PDF_TEXT_MIN`). Images and screenshots work when an `mmproj-*.gguf` projector sits next to the GGUF, including the ones the model opens with a tool (Read on a PNG). Without it, images in tool results are replaced by a short note and a pasted image gives an error. An image the server cannot read (WebP with llama.cpp) is left out on its own.
 
 **Generation quality.** `kv_type` quantizes the KV cache (`q8_0` halves its memory for a negligible quality loss — the default that lets a larger context fit); `reasoning_budget` caps thinking tokens; `presence_penalty` fights repetition but degrades code if pushed too high, so it's exposed for per-model tuning.
 
@@ -365,9 +367,11 @@ The config table above is a flat list; this section explains the reasoning behin
 | `CCRUN_PDF_DPI` | 150 | rasterization DPI |
 | `CCRUN_PDF_TEXT_MIN` | 40 | min chars to keep extracted text in `hybrid` mode |
 | `CCRUN_KEEP_THINKING` | 1 | replay the model's past reasoning to llama.cpp (Qwen4's template expects it; the tokens are already in the KV cache, so the prefix keeps matching); `0` strips it as before. Ignored in MLX/OpenAI mode |
+| `CCRUN_OPENAI_IMAGES` | `auto` | MLX/OpenAI mode: images (also in tool results, e.g. a screenshot opened with Read, and rasterized PDF pages) are sent as `image_url`; if the server rejects them, as `mlx_lm.server` does, the proxy retries with a text placeholder and remembers it for 5 minutes. `0` always uses the placeholder |
+| `CCRUN_OPENAI_TOOLS` | `text` | MLX/OpenAI mode, how past tool calls and results are shown to the model: `text` works with every chat template (parallel calls are numbered, so each result can be matched to its call); `native` uses `tool_calls` + `role=tool`, better if the model's template supports tools, and falls back to `text` if the server rejects it |
 | `CCRUN_REPEAT_LIMIT` | 3 | identical tool call + result in a row after which the repeats are collapsed (the model sees only the first 2 plus a note to change approach); `< 2` disables |
 | `CCRUN_REPEAT_BREAK` | 6 | identical repeats at the end of the history after which the proxy ends the turn itself instead of calling the model; `0` disables |
-| `CCRUN_CRASH_HINT` | 1 on macOS | when a command dies from a signal (`trace trap`, `Segmentation fault`…), the first such result gets a one-time note pointing the model to the macOS crash report and `lldb`; `0` disables |
+| `CCRUN_CRASH_HINT` | 1 on macOS | when a command dies from a signal (exit code 133, 134, 138 or 139, `Trace/BPT trap: 5`, `Segmentation fault: 11`…), the first such result gets a one-time note with the command that prints the stack from the macOS crash report; a plain pipeline (`./x \| head`) hides the exit code, so it is not seen; `0` disables |
 
 ### Studio environment variables
 
@@ -377,6 +381,19 @@ The config table above is a flat list; this section explains the reasoning behin
 | `STUDIO_HOST` | 127.0.0.1 | bind host (`0.0.0.0` for LAN access) |
 | `CCLLRUN_BIN` | autodetect | path of the `ccllrun` script |
 | `CLAUDE_BIN` | autodetect | path of the `claude` binary |
+
+### Tuning ubatch
+
+```bash
+ccllrun stop            # the measurement needs the GPU for itself
+ccllrun tune            # large LLM; `ccllrun tune small` for the small one
+```
+
+llama.cpp only. It runs `llama-bench` on the configured model with the same settings as the server (flash attention, GPU layers, KV type, relevant extra flags), three alternating rounds over 256, 512, 1024 and 2048 (`--values 512,1024` to choose), usually 2–5 minutes. Among the values that tie with the fastest within the measured noise (at least 1%), the **smallest** wins, because the prefill buffer grows in proportion to `ubatch`. If the measurements are too unstable it proposes nothing.
+
+Nothing is written until you confirm (`--save` skips the question). Only `ubatch` (or `ubatch_small`) changes, plus the batch when it would be smaller than the micro-batch; in that case an inherited `batch_small` is pinned to its old value, so the small LLM does not change. The previous file stays in `config.json.bak.tune`. If the CLI or the environment overrides a parameter the measurement uses (model, batch, ubatch, KV type, GPU layers, extra flags), the run is measured but not saved; the same if one of these changes in the file during the measurement.
+
+`llama-bench` loads one model with a short context: with all your models loaded memory is much tighter. If the Mac swaps, or the log says `failed to find a memory slot`, go back to the smaller value. Example (M1 Ultra, Qwen4-35B-A3B Q4_K_M): 256 → 727 t/s, 512 → 868, 1024 → 945, 2048 → 937, so 1024 wins with half the buffer of 2048.
 
 After changing server parameters: `ccllrun stop` and restart (or Studio → Status → Restart) — otherwise the health check reuses the running servers with the old parameters.
 
