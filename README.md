@@ -239,6 +239,11 @@ Studio is the graphical companion to the CLI, in the same spirit as Claude Deskt
 |---|---|
 | ![Chat: the finished turn, with commands and results](docs/screenshots/studio-chat.png) | ![Status: models, proxy and tuning](docs/screenshots/studio-status.png) |
 
+<p align="center">
+  <img src="docs/screenshots/studio-settings-en.png" width="600" alt="Settings, in six languages"><br>
+  <sub>Settings, in six languages</sub>
+</p>
+
 ```bash
 cd studio
 make run        # builds and opens "ccllrun Studio.app"

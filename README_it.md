@@ -239,6 +239,11 @@ Studio è il compagno grafico della CLI, nello stesso spirito di Claude Desktop 
 |---|---|
 | ![Chat: il turno concluso, con comandi e risultati](docs/screenshots/studio-chat.png) | ![Stato: modelli, proxy e taratura](docs/screenshots/studio-status.png) |
 
+<p align="center">
+  <img src="docs/screenshots/studio-settings-it.png" width="600" alt="Impostazioni, in sei lingue"><br>
+  <sub>Impostazioni, in sei lingue</sub>
+</p>
+
 ```bash
 cd studio
 make run        # compila e apre "ccllrun Studio.app"

@@ -51,7 +51,7 @@
     ],
     "small_gguf": [
       "Small LLM GGUF",
-      "Light model file for quick requests. Leave it empty if you do not want a small LLM LLM."
+      "Light model file for quick requests. Leave it empty if you do not want a small LLM."
     ],
     "big_mlx": [
       "Large LLM MLX",
@@ -71,7 +71,7 @@
     ],
     "model_small": [
       "Small LLM alias",
-      "API name for the small LLM LLM. It distinguishes small LLM from large LLM."
+      "API name for the small LLM. It distinguishes it from the large LLM."
     ],
     "ctx_big": [
       "Large LLM context",
@@ -79,7 +79,7 @@
     ],
     "ctx_small": [
       "Small LLM context",
-      "Maximum conversation memory for the small LLM LLM. Increase only if small LLM runs out of context."
+      "Maximum conversation memory for the small LLM. Increase only if it runs out of context."
     ],
     "kv_type": [
       "KV cache",
@@ -179,7 +179,7 @@
     ],
     "small_port": [
       "Small port",
-      "Local port for the small LLM LLM server."
+      "Local port for the small LLM server."
     ],
     "llama_bin": [
       "llama-server binary",
