@@ -331,7 +331,7 @@
                         word-break: break-word; font: 11.5px/1.5 var(--mono); color: var(--text);
                         background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
   details.toolRun pre.toolCmd { color: var(--dim); margin-bottom: 0; }
-  /* streaming token-per-token (switch "Token live"): pensiero attenuato sopra,
+  /* streaming token-per-token (switch "Testo in diretta"): pensiero attenuato sopra,
      testo della risposta sotto. Sostituiti dal blocco finale a turno concluso. */
   .liveThink { color: var(--dim); font-size: 12px; border-left: 2px solid var(--border);
                padding-left: 10px; margin-bottom: 6px; white-space: pre-wrap; word-break: break-word; }
@@ -820,6 +820,8 @@
   .composerBar { gap: var(--s2); }
   .permChip, .launchBtn { border-radius: 999px; transition: border-color var(--ease), color var(--ease), background var(--ease); }
   .permChip:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
+  /* l'anello è già sul chip: niente secondo anello attorno al menu */
+  .permChip select, .permChip select:focus-visible { font: inherit; field-sizing: content; border: none !important; box-shadow: none !important; outline: none; background: transparent; }
   .permCard { border-color: color-mix(in srgb, var(--warn) 60%, var(--border)); }
   .slashMenu, #wpMenu, .modal { box-shadow: var(--shadow-pop); }
   .slashItem.sel, .slashItem:hover { background: var(--accent-soft); }
@@ -950,7 +952,7 @@
   <div class="nav" data-p="config" onclick="go('config')"><svg class="uiIcon" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg> Impostazioni</div>
   <div class="nav" data-p="logs" onclick="go('logs')"><svg class="uiIcon" viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 12h6M10 16h6"/></svg> Log</div>
   <div class="nav" data-p="info" onclick="go('info')"><svg class="uiIcon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg> Info</div>
-  <div class="nav" onclick="location.reload()" title="Ricarica l'interfaccia dal server (la WKWebView non ha ⌘R)"><svg class="uiIcon" viewBox="0 0 24 24"><path d="M20 6v5h-5"/><path d="M20 11a8 8 0 1 0-2.3 5.7"/></svg> Ricarica UI</div>
+  <div class="nav" onclick="reloadUi()" title="Ricarica l'interfaccia dal server (la WKWebView non ha ⌘R)"><svg class="uiIcon" viewBox="0 0 24 24"><path d="M20 6v5h-5"/><path d="M20 11a8 8 0 1 0-2.3 5.7"/></svg> Ricarica UI</div>
   <div class="foot">ccllrun Studio — modelli locali, nessun cloud</div>
 </nav>
 
@@ -1019,28 +1021,28 @@
         </button>
       </div>
       <div class="composerBar">
-        <label class="permChip planChip" id="planChip" title="Crea o aggiorna un piano Markdown nel progetto senza implementare modifiche.">
+        <label class="permChip planChip" id="planChip" data-tt="barPlanTip" title="Crea o aggiorna un piano Markdown nel progetto senza implementare modifiche.">
           <svg class="uiIcon" viewBox="0 0 24 24"><path d="M7 3h10l3 3v15H7z"/><path d="M17 3v4h4M10 11h7M10 15h7M10 19h4"/></svg>
-          <span>Plan mode</span>
+          <span data-t="barPlan">Modalità piano</span>
           <span class="sw" style="margin-left:2px"><input type="checkbox" id="planMode"><span class="tk"></span></span>
         </label>
-        <label class="permChip" title="In headless non esiste il prompt interattivo di approvazione: i comandi non coperti dalla modalità vengono negati. Per compilare/eseguire serve 'tutto consentito'.">
+        <label class="permChip" data-tt="barPermTip" title="Cosa può fare il modello senza chiedere. Per i comandi non coperti compare una richiesta di permesso.">
           <svg class="uiIcon" viewBox="0 0 24 24"><path d="M12 3 20 7v5c0 5-3.4 8.2-8 9-4.6-.8-8-4-8-9V7z"/><path d="M9 12l2 2 4-5"/></svg>
           <select id="permSel">
-            <option value="acceptEdits">modifiche file</option>
-            <option value="bypassPermissions">tutto consentito</option>
-            <option value="plan">solo piano</option>
+            <option value="acceptEdits" data-t="barPermEdits">modifiche file</option>
+            <option value="bypassPermissions" data-t="barPermAll">tutto consentito</option>
+            <option value="plan" data-t="barPermPlan">solo piano</option>
           </select>
           <svg class="uiIcon chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
         </label>
-        <label class="permChip" id="effortChip" style="display:none" title="Quanto ragiona il modello prima di rispondere, in questa chat. I livelli sono quelli dichiarati dal template del modello. Vale dal turno successivo. A chat avviata il cambio fa rielaborare tutta la cronologia una volta: meglio sceglierlo all'inizio.">
+        <label class="permChip" id="effortChip" style="display:none" data-tt="barEffortTip" title="Quanto ragiona il modello prima di rispondere, in questa chat. I livelli sono quelli previsti dal modello (Qwen4 non ha «medio»). Per spegnere il ragionamento usa «Impegno di ragionamento» nelle Impostazioni. Vale dal turno successivo. A chat avviata il cambio fa rielaborare tutta la cronologia una volta: meglio sceglierlo all'inizio.">
           <svg class="uiIcon" viewBox="0 0 24 24"><path d="M4 18a8 8 0 1 1 16 0"/><path d="m12 18 4-6"/></svg>
-          <select id="effortSel" aria-label="Effort"></select>
+          <select id="effortSel" aria-label="Impegno"></select>
           <svg class="uiIcon chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
         </label>
-        <label class="permChip" id="liveChip" title="Mostra i token mentre il modello li produce (pensiero + risposta in tempo reale), invece dello spinner. Aumenta un po' il traffico.">
+        <label class="permChip" id="liveChip" data-tt="barLiveTip" title="Mostra pensiero e risposta mentre il modello li scrive, invece di attendere la fine. Aumenta un po' il traffico.">
           <svg class="uiIcon" viewBox="0 0 24 24"><path d="M3 12h4l2 5 4-12 2 7h6"/></svg>
-          <span>Token live</span>
+          <span data-t="barLive">Testo in diretta</span>
           <span class="sw" style="margin-left:2px"><input type="checkbox" id="liveTok"><span class="tk"></span></span>
         </label>
       </div>
@@ -1184,7 +1186,7 @@
       <div class="aboutIcon"><span class="brandMount" aria-hidden="true"></span></div>
       <div class="aboutTitle">ccllrun Studio</div>
       <div class="aboutMeta">
-        <div>Versione 0.1 (0.1)</div>
+        <div>Versione 0.1.1 (0.1.1)</div>
         <div>© 2026 Roberto Bissanti</div>
         <div><a href="mailto:roberto.bissanti@gmail.com">roberto.bissanti@gmail.com</a></div>
         <div><a href="https://github.com/robertobissanti/ccllrun" target="_blank" rel="noopener">github.com/robertobissanti/ccllrun</a></div>
@@ -1867,8 +1869,8 @@ $("#planMode").onchange = () => {
   $("#planChip").classList.toggle("on", s.planMode);
   save();
   $("#stats").textContent = s.planMode
-    ? "Plan mode attivo — il prossimo turno produrrà/aggiornerà un piano Markdown senza implementare"
-    : "Plan mode disattivato";
+    ? cfgText("ui.barPlanOn", "Modalità piano attiva")
+    : cfgText("ui.barPlanOff", "Modalità piano disattivata");
 };
 /* Effort per chat: solo i livelli che il template del modello dichiara (/props).
    Nessun livello (modello senza effort, --reasoning off, stack fermo) = niente menu. */
@@ -1877,9 +1879,10 @@ function renderEffort() {
   const s = cur(), big = lastStatus?.servers?.big || {}, levels = big.effort_levels || [];
   $("#effortChip").style.display = s && levels.length ? "" : "none";
   if (!s || !levels.length) return;
-  const def = big.reasoning_effort || "high";
-  const html = `<option value="">effort: ${EFFORT_LABEL[def] || def} (predefinito)</option>` +
-    levels.map(l => `<option value="${esc(l)}">effort: ${esc(EFFORT_LABEL[l] || l)}</option>`).join("");
+  const def = big.reasoning_effort || "high", word = cfgText("ui.barEffort", "impegno");
+  const name = l => cfgText("ui.lv" + l[0].toUpperCase() + l.slice(1), EFFORT_LABEL[l] || l);
+  const html = `<option value="">${esc(word)}: ${esc(name(def))} (${esc(cfgText("ui.barEffortDefault", "predefinito"))})</option>` +
+    levels.map(l => `<option value="${esc(l)}">${esc(word)}: ${esc(name(l))}</option>`).join("");
   const sel = $("#effortSel");
   if (sel._html !== html) { sel._html = html; sel.innerHTML = html; }   // non chiudere il menu aperto
   sel.value = levels.includes(s.effort) ? s.effort : "";
@@ -1889,8 +1892,8 @@ $("#effortSel").onchange = () => {
   s.effort = $("#effortSel").value; save();
   // il template scrive l'effort in testa al prompt: cambiarlo invalida tutta la KV cache
   $("#stats").textContent = s.msgs?.length
-    ? "effort aggiornato — il prossimo turno rielabora tutta la cronologia (una volta sola)"
-    : "effort aggiornato per i prossimi turni";
+    ? cfgText("ui.barEffortReload", "impegno aggiornato — il prossimo turno rielabora tutta la cronologia (una volta sola)")
+    : cfgText("ui.barEffortSaved", "impegno aggiornato per i prossimi turni");
 };
 /* Token live: preferenza UI globale (non per-chat). Vale dal turno successivo. */
 const LIVE_TOK_KEY = "ccllrun.liveTokens";
@@ -1899,8 +1902,8 @@ $("#liveTok").checked = liveOn();
 $("#liveTok").onchange = () => {
   localStorage.setItem(LIVE_TOK_KEY, $("#liveTok").checked ? "1" : "0");
   $("#stats").textContent = $("#liveTok").checked
-    ? "token in tempo reale attivi — vedrai pensiero e risposta mentre arrivano (dal prossimo turno)"
-    : "token in tempo reale disattivati";
+    ? cfgText("ui.barLiveOn", "testo in diretta attivo")
+    : cfgText("ui.barLiveOff", "testo in diretta disattivato");
 };
 $("#chatAddDir").onclick = async () => {
   const s = cur(); if (!s) return;
@@ -2583,7 +2586,7 @@ function formatInferStats(ev, elapsedMs) {
   return parts.join(" · ");
 }
 
-/* Riga di stato del turno, come nella CLI: (6s · ↓ 386 token · ragiona con effort alto).
+/* Riga di stato del turno, come nella CLI: (6s · ↓ 386 token · ragiona con impegno alto).
    I token del messaggio in arrivo sono contati dai delta (llama.cpp: uno per token;
    se arrivano a blocchi, circa 4 caratteri per token) e sostituiti dal conteggio
    esatto del server quando il messaggio finisce. */
@@ -2595,7 +2598,7 @@ function meterTokens(m) {
 function meterEvent(m, e) {
   if (e.type === "content_block_start") {
     const b = e.content_block || {};
-    m.phase = b.type === "thinking" ? "ragiona" + (m.effort ? ` con effort ${m.effort}` : "")
+    m.phase = b.type === "thinking" ? "ragiona" + (m.effort ? ` con impegno ${m.effort}` : "")
             : b.type === "tool_use" ? `prepara ${b.name}` : "scrive";
   } else if (e.type === "content_block_delta") {
     const d = e.delta || {}, t = d.thinking || d.text || d.partial_json;
@@ -2858,7 +2861,7 @@ async function runTurn(s, text) {
         if (ev.type === "system" && ev.subtype === "init") {
           s.claudeSid = ev.session_id; save();
         } else if (ev.type === "stream_event") {
-          // delta token-per-token: contati sempre, scritti in chat solo con "Token live"
+          // delta token-per-token: contati sempre, scritti in chat solo con "Testo in diretta"
           const e = ev.event || {};
           if (!ev.parent_tool_use_id) meterEvent(meter, e);
           if (!showLive) continue;
@@ -3088,9 +3091,28 @@ function renderLanBox() {
     $("#startMsg").textContent = "";
 }
 
+/* Ricaricare la pagina, riavviare Studio o fermare i modelli chiude il turno in corso:
+   si chiede conferma, ma solo se c'è davvero una risposta in corso o messaggi in coda. */
+function confirmInterrupt(what) {
+  if (!streaming) return true;
+  const n = queue.length;
+  return confirm(`${what} interrompe la risposta in corso`
+    + (n ? ` e scarta ${n === 1 ? "1 messaggio" : n + " messaggi"} in coda` : "") + ". Continuare?");
+}
+let reloadConfirmed = false;       // evita la seconda domanda di beforeunload
+function reloadUi() {
+  if (!confirmInterrupt("Ricaricare l'interfaccia")) return;
+  reloadConfirmed = true;
+  location.reload();
+}
+// stesso avviso per ⌘R o la chiusura della scheda, quando Studio è aperto nel browser
+addEventListener("beforeunload", e => { if (streaming && !reloadConfirmed) { e.preventDefault(); e.returnValue = ""; } });
+
 /* Riavvia il solo server di Studio (/api/relaunch fa os.execv: i modelli
    restano attivi), attende che la nuova istanza risponda e ricarica la UI. */
 async function relaunchStudio() {
+  if (!confirmInterrupt("Riavviare Studio")) return;
+  reloadConfirmed = true;
   $("#startMsg").textContent = "riavvio di Studio in corso…";
   try { await fetch("/api/relaunch", { method: "POST", headers: HDRS }); } catch {}
   for (let i = 0; i < 40; i++) {
@@ -3175,11 +3197,12 @@ async function srvCancel() {
 }
 $("#btnToggle").onclick = () => {
   if (srvBusy) return srvCancel();
-  if (stackUp()) return srvRun("arresto…", ["stop"]);
+  if (stackUp()) return confirmInterrupt("Fermare i server") && srvRun("arresto…", ["stop"]);
   $("#startMsg").textContent = "avvio in corso (il big può richiedere 1–2 min)…";
   srvRun("avvio…", ["start"]);
 };
 $("#btnRestart").onclick = () => {
+  if (!confirmInterrupt("Riavviare i server")) return;
   $("#startMsg").textContent = "riavvio in corso…";
   srvRun("riavvio…", ["restart"]);
 };
@@ -3242,7 +3265,7 @@ const CFG_SCHEMA = [
   { sect: "Modelli" },
   { k: "backend", t: "select", opts: ["llama.cpp", "mlx-lm"], l: "Backend", d: "Scegli il motore locale: llama.cpp usa file GGUF; mlx-lm usa cartelle MLX.", def: "llama.cpp" },
   { k: "big_gguf", t: "text", pick: "gguf", l: "GGUF big", d: "Modello principale usato per ragionare, scrivere codice e rispondere alle chat.", def: "" },
-  { k: "small_gguf", t: "text", pick: "gguf", l: "GGUF small", d: "Modello leggero usato per operazioni rapide. Puoi lasciarlo vuoto se non vuoi avviarlo.", def: "" },
+  { k: "small_gguf", t: "text", pick: "gguf", l: "GGUF small", d: "Modello leggero usato per operazioni rapide. Se non lo vuoi, usa «Disattiva LLM piccolo».", def: "" },
   { k: "big_mlx", t: "text", pick: "mlx", l: "MLX big", d: "Cartella del modello MLX principale. Non selezionare un singolo file .safetensors.", def: "" },
   { k: "small_mlx", t: "text", pick: "mlx", l: "MLX small", d: "Cartella del modello MLX leggero. Opzionale.", def: "" },
   { k: "no_small", t: "switch", l: "Disattiva small", d: "Avvia solo il modello principale. Utile se vuoi risparmiare memoria.", def: false },
@@ -3274,9 +3297,9 @@ const CFG_SCHEMA = [
     d: "Cache reuse del modello leggero. Vuoto significa usa lo stesso valore del big.", def: "", unit: "token" },
   { k: "reasoning_budget", t: "range", min: 0, max: 16384, step: 512, l: "Budget reasoning",
     d: "Numero massimo di token che il modello può usare per ragionare prima della risposta.", def: 4096, fmt: fmtK, gapBefore: true },
-  { k: "reasoning_effort", t: "select", opts: ["", "off", "low", "high", "xhigh"], emptyKey: "optTemplate", l: "Reasoning effort (LLM grande)",
+  { k: "reasoning_effort", t: "select", opts: ["", "off", "low", "high", "xhigh"], emptyKey: "optTemplate", l: "Impegno di ragionamento (LLM grande)",
     d: "Livello di ragionamento passato a llama-server (--reasoning off / --reasoning-effort). Es. Qwen4 supporta xhigh/high/low/off. Vuoto = default del template. Solo llama.cpp.", def: "" },
-  { k: "reasoning_effort_small", t: "select", opts: ["", "off", "low", "high", "xhigh"], emptyKey: "optInherit", l: "Reasoning effort (LLM piccolo)",
+  { k: "reasoning_effort_small", t: "select", opts: ["", "off", "low", "high", "xhigh"], emptyKey: "optInherit", l: "Impegno di ragionamento (LLM piccolo)",
     d: "Come sopra, per l'LLM piccolo. Vuoto = eredita dall'LLM grande. Solo llama.cpp.", def: "" },
   { k: "spec_mtp", t: "switch", l: "Speculative decoding MTP",
     d: "Usa il layer MTP integrato nel modello, se presente (es. Qwen4), per la decodifica speculativa (--spec-type draft-mtp). Guadagno modesto. Solo llama.cpp.", def: false },
@@ -3356,6 +3379,7 @@ async function loadCfgLanguage(lang = cfgLang) {
     cfgLang = "it";
   }
   localStorage.setItem("ccllrun.cfgLang", cfgLang);
+  applyBarLang();
 }
 
 function cfgText(path, fallback = "") {
@@ -3363,6 +3387,16 @@ function cfgText(path, fallback = "") {
   for (const part of path.split(".")) node = node && node[part];
   return node || fallback;
 }
+
+/* Barra sotto il prompt: segue la lingua scelta nelle Impostazioni (data-t = testo,
+   data-tt = suggerimento). Il testo nell'HTML è il ripiego italiano. */
+function applyBarLang() {
+  document.querySelectorAll("[data-t]").forEach(e => { e.textContent = cfgText("ui." + e.dataset.t, e.textContent); });
+  document.querySelectorAll("[data-tt]").forEach(e => { e.title = cfgText("ui." + e.dataset.tt, e.title); });
+  $("#effortSel").setAttribute("aria-label", cfgText("ui.barEffort", "impegno"));
+  renderEffort();
+}
+loadCfgLanguage();
 
 function localizeCfgField(f) {
   if (!f.k) return f;

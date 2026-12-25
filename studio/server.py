@@ -1737,7 +1737,7 @@ async def api_research_search(request):
         return web.json_response({"ok": False, "error": "query vuota"}, status=400)
     limit = max(1, min(12, int(request.query.get("limit", "8"))))
     url = "https://duckduckgo.com/html/?q=" + quote_plus(q)
-    headers = {"User-Agent": "ccllrun-Studio/0.1 (+local research)"}
+    headers = {"User-Agent": "ccllrun-Studio/0.1.1 (+local research)"}
     try:
         async with ClientSession(timeout=ClientTimeout(total=15)) as s:
             async with s.get(url, headers=headers) as r:
@@ -1762,7 +1762,7 @@ async def api_research_fetch(request):
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
         return web.json_response({"ok": False, "error": "URL non valido"}, status=400)
-    headers = {"User-Agent": "ccllrun-Studio/0.1 (+local research)"}
+    headers = {"User-Agent": "ccllrun-Studio/0.1.1 (+local research)"}
     try:
         async with ClientSession(timeout=ClientTimeout(total=20)) as s:
             async with s.get(url, headers=headers, max_redirects=5) as r:
@@ -1781,7 +1781,7 @@ async def api_research_fetch(request):
 # 7. MODELS / modelli locali e download da Hugging Face
 # ============================================================================
 # -------------------------------------------------------- Hugging Face models
-HF_HEADERS = {"User-Agent": "ccllrun-Studio/0.1"}
+HF_HEADERS = {"User-Agent": "ccllrun-Studio/0.1.1"}
 
 
 def safe_repo_id(repo):

@@ -1,5 +1,28 @@
 {
   "ui": {
+    "barPlan": "Modo plano",
+    "barPlanTip": "Cria ou atualiza um plano Markdown no projeto sem aplicar alterações.",
+    "barPermEdits": "editar ficheiros",
+    "barPermAll": "permitir tudo",
+    "barPermPlan": "só plano",
+    "barPermTip": "O que o modelo pode fazer sem perguntar. Para o resto aparece um pedido de permissão.",
+    "barEffort": "esforço",
+    "barEffortDefault": "predefinido",
+    "barEffortTip": "Quanto o modelo raciocina antes de responder, neste chat. Os níveis são os suportados pelo modelo (o Qwen4 não tem «médio»). Para desligar o raciocínio use a opção de raciocínio nas Definições. Aplica-se a partir do próximo turno. Mudá-lo com o chat já iniciado faz reprocessar todo o histórico uma vez: melhor escolhê-lo no início.",
+    "barLive": "Texto em direto",
+    "barLiveTip": "Mostra o raciocínio e a resposta enquanto o modelo os escreve, sem esperar pelo fim. Aumenta um pouco o tráfego.",
+    "barEffortSaved": "esforço atualizado para os próximos turnos",
+    "barEffortReload": "esforço atualizado — o próximo turno reprocessa todo o histórico (uma só vez)",
+    "barPlanOn": "Modo plano ativo — o próximo turno criará/atualizará um plano Markdown sem o aplicar",
+    "barPlanOff": "Modo plano desativado",
+    "barLiveOn": "texto em direto ativo — verá o raciocínio e a resposta à medida que chegam (a partir do próximo turno)",
+    "barLiveOff": "texto em direto desativado",
+    "lvMinimal": "mínimo",
+    "lvLow": "baixo",
+    "lvMedium": "médio",
+    "lvHigh": "alto",
+    "lvXhigh": "muito alto",
+    "lvMax": "máximo",
     "language": "Idioma",
     "basic": "Básico",
     "advanced": "Avançado",
@@ -51,7 +74,7 @@
     ],
     "small_gguf": [
       "GGUF LLM pequeno",
-      "Arquivo do LLM pequeno para pedidos rápidos. Deixe vazio se não quiser iniciar LLM pequeno."
+      "Arquivo do LLM pequeno para pedidos rápidos. Se não o quiser, use «Desativar LLM pequeno»."
     ],
     "big_mlx": [
       "MLX LLM grande",

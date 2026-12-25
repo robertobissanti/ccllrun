@@ -1,5 +1,28 @@
 {
   "ui": {
+    "barPlan": "Modalità piano",
+    "barPlanTip": "Crea o aggiorna un piano Markdown nel progetto senza implementare modifiche.",
+    "barPermEdits": "modifiche file",
+    "barPermAll": "tutto consentito",
+    "barPermPlan": "solo piano",
+    "barPermTip": "Cosa può fare il modello senza chiedere. Per i comandi non coperti compare una richiesta di permesso.",
+    "barEffort": "impegno",
+    "barEffortDefault": "predefinito",
+    "barEffortTip": "Quanto ragiona il modello prima di rispondere, in questa chat. I livelli sono quelli previsti dal modello (Qwen4 non ha «medio»). Per spegnere il ragionamento usa «Impegno di ragionamento» nelle Impostazioni. Vale dal turno successivo. A chat avviata il cambio fa rielaborare tutta la cronologia una volta: meglio sceglierlo all'inizio.",
+    "barLive": "Testo in diretta",
+    "barLiveTip": "Mostra pensiero e risposta mentre il modello li scrive, invece di attendere la fine. Aumenta un po' il traffico.",
+    "barEffortSaved": "impegno aggiornato per i prossimi turni",
+    "barEffortReload": "impegno aggiornato — il prossimo turno rielabora tutta la cronologia (una volta sola)",
+    "barPlanOn": "Modalità piano attiva — il prossimo turno produrrà/aggiornerà un piano Markdown senza implementare",
+    "barPlanOff": "Modalità piano disattivata",
+    "barLiveOn": "testo in diretta attivo — vedrai pensiero e risposta mentre arrivano (dal prossimo turno)",
+    "barLiveOff": "testo in diretta disattivato",
+    "lvMinimal": "minimo",
+    "lvLow": "basso",
+    "lvMedium": "medio",
+    "lvHigh": "alto",
+    "lvXhigh": "molto alto",
+    "lvMax": "massimo",
     "language": "Lingua",
     "basic": "Base",
     "advanced": "Avanzate",
@@ -47,11 +70,11 @@
     ],
     "big_gguf": [
       "GGUF LLM grande",
-      "File del LLM grande, usato per ragionare, scrivere codice e gestire chat pesanti."
+      "File dell'LLM grande, usato per ragionare, scrivere codice e gestire chat pesanti."
     ],
     "small_gguf": [
       "GGUF LLM piccolo",
-      "File del LLM piccolo per richieste rapide. Puoi lasciarlo vuoto se non vuoi avviare uno LLM piccolo."
+      "File dell'LLM piccolo per richieste rapide. Se non lo vuoi, usa «Disattiva LLM piccolo»."
     ],
     "big_mlx": [
       "MLX LLM grande",
@@ -63,23 +86,23 @@
     ],
     "no_small": [
       "Disattiva LLM piccolo",
-      "Avvia solo il LLM grande per consumare meno memoria."
+      "Avvia solo l'LLM grande per consumare meno memoria."
     ],
     "model_big": [
       "Alias LLM grande",
-      "Nome API del LLM grande. Claude Code e le app locali usano questo nome."
+      "Nome API dell'LLM grande. Claude Code e le app locali usano questo nome."
     ],
     "model_small": [
       "Alias LLM piccolo",
-      "Nome API del LLM piccolo. Serve a distinguerlo dal LLM grande."
+      "Nome API dell'LLM piccolo. Serve a distinguerlo dall'LLM grande."
     ],
     "ctx_big": [
       "Contesto LLM grande",
-      "Memoria massima della conversazione per il LLM grande. Con slot paralleli viene divisa."
+      "Memoria massima della conversazione per l'LLM grande. Con slot paralleli viene divisa."
     ],
     "ctx_small": [
       "Contesto LLM piccolo",
-      "Memoria massima della conversazione per il LLM piccolo. Aumentala solo se finisce il contesto."
+      "Memoria massima della conversazione per l'LLM piccolo. Aumentala solo se finisce il contesto."
     ],
     "kv_type": [
       "KV cache",
@@ -91,27 +114,27 @@
     ],
     "parallel": [
       "Slot paralleli LLM grande",
-      "Quante richieste il LLM grande può gestire insieme. Oltre 1 aumenta il parallelismo ma divide il contesto."
+      "Quante richieste l'LLM grande può gestire insieme. Oltre 1 aumenta il parallelismo ma divide il contesto."
     ],
     "parallel_small": [
       "Slot paralleli LLM piccolo",
-      "Quante richieste il LLM piccolo può gestire insieme."
+      "Quante richieste l'LLM piccolo può gestire insieme."
     ],
     "batch": [
       "Batch size LLM grande",
-      "Token elaborati insieme nel prefill del LLM grande. Più alto può essere più veloce, ma usa più memoria."
+      "Token elaborati insieme nel prefill dell'LLM grande. Più alto può essere più veloce, ma usa più memoria."
     ],
     "batch_small": [
       "Batch size LLM piccolo",
-      "Batch del LLM piccolo. Vuoto usa il valore del LLM grande; più basso riduce la memoria."
+      "Batch dell'LLM piccolo. Vuoto usa il valore dell'LLM grande; più basso riduce la memoria."
     ],
     "ubatch": [
       "Micro-batch prefill LLM grande",
-      "Sotto-batch del LLM grande durante il prefill. Riducilo se hai picchi di memoria. Deve stare sotto il batch."
+      "Sotto-batch dell'LLM grande durante il prefill. Riducilo se hai picchi di memoria. Deve stare sotto il batch."
     ],
     "ubatch_small": [
       "Micro-batch prefill LLM piccolo",
-      "Sotto-batch del LLM piccolo. Vuoto usa il batch LLM piccolo. Deve stare sotto il batch LLM piccolo."
+      "Sotto-batch dell'LLM piccolo. Vuoto usa il batch LLM piccolo. Deve stare sotto il batch LLM piccolo."
     ],
     "cache_reuse": [
       "Cache reuse LLM grande",
@@ -119,18 +142,18 @@
     ],
     "cache_reuse_small": [
       "Cache reuse LLM piccolo",
-      "Cache reuse del LLM piccolo. Vuoto usa lo stesso valore del LLM grande."
+      "Cache reuse dell'LLM piccolo. Vuoto usa lo stesso valore dell'LLM grande."
     ],
     "reasoning_budget": [
       "Budget reasoning",
       "Token massimi che il modello può usare per il ragionamento interno prima della risposta."
     ],
     "reasoning_effort": [
-      "Reasoning effort (LLM grande)",
+      "Impegno di ragionamento (LLM grande)",
       "Livello di ragionamento passato a llama-server (--reasoning off / --reasoning-effort). Es. Qwen4 supporta xhigh/high/low/off. Vuoto = default del template. Solo llama.cpp."
     ],
     "reasoning_effort_small": [
-      "Reasoning effort (LLM piccolo)",
+      "Impegno di ragionamento (LLM piccolo)",
       "Come sopra, per l'LLM piccolo. Vuoto = eredita dall'LLM grande. Solo llama.cpp."
     ],
     "spec_mtp": [
@@ -175,11 +198,11 @@
     ],
     "big_port": [
       "Porta big",
-      "Porta locale del server del LLM grande."
+      "Porta locale del server dell'LLM grande."
     ],
     "small_port": [
       "Porta small",
-      "Porta locale del server del LLM piccolo."
+      "Porta locale del server dell'LLM piccolo."
     ],
     "llama_bin": [
       "Binario llama-server",

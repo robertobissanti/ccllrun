@@ -1,5 +1,28 @@
 {
   "ui": {
+    "barPlan": "Planmodus",
+    "barPlanTip": "Erstellt oder aktualisiert einen Markdown-Plan im Projekt, ohne Änderungen umzusetzen.",
+    "barPermEdits": "Dateien ändern",
+    "barPermAll": "alles erlauben",
+    "barPermPlan": "nur Plan",
+    "barPermTip": "Was das Modell ohne Rückfrage tun darf. Für alles andere erscheint eine Berechtigungsanfrage.",
+    "barEffort": "Aufwand",
+    "barEffortDefault": "Standard",
+    "barEffortTip": "Wie viel das Modell in diesem Chat nachdenkt, bevor es antwortet. Die Stufen gibt das Modell vor (Qwen4 hat kein „mittel“). Zum Abschalten des Nachdenkens die entsprechende Option in den Einstellungen verwenden. Gilt ab der nächsten Runde. Ein Wechsel im laufenden Chat lässt den gesamten Verlauf einmal neu verarbeiten: am besten gleich zu Beginn wählen.",
+    "barLive": "Live-Text",
+    "barLiveTip": "Zeigt Gedanken und Antwort, während das Modell sie schreibt, statt auf das Ende zu warten. Etwas mehr Datenverkehr.",
+    "barEffortSaved": "Aufwand für die nächsten Runden aktualisiert",
+    "barEffortReload": "Aufwand aktualisiert — die nächste Runde verarbeitet den gesamten Verlauf neu (einmalig)",
+    "barPlanOn": "Planmodus an — die nächste Runde erstellt/aktualisiert einen Markdown-Plan ohne Umsetzung",
+    "barPlanOff": "Planmodus aus",
+    "barLiveOn": "Live-Text an — Gedanken und Antwort erscheinen fortlaufend (ab der nächsten Runde)",
+    "barLiveOff": "Live-Text aus",
+    "lvMinimal": "minimal",
+    "lvLow": "niedrig",
+    "lvMedium": "mittel",
+    "lvHigh": "hoch",
+    "lvXhigh": "sehr hoch",
+    "lvMax": "maximal",
     "language": "Sprache",
     "basic": "Einfach",
     "advanced": "Erweitert",
@@ -51,7 +74,7 @@
     ],
     "small_gguf": [
       "GGUF kleines LLM",
-      "Datei des kleinen LLMs für schnelle Anfragen. Leer lassen, wenn kleines LLM nicht gestartet werden soll."
+      "Datei des kleinen LLMs für schnelle Anfragen. Wenn du es nicht brauchst, nutze „Kleines LLM deaktivieren“."
     ],
     "big_mlx": [
       "MLX großes LLM",

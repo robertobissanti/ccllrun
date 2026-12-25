@@ -1,5 +1,28 @@
 {
   "ui": {
+    "barPlan": "Mode plan",
+    "barPlanTip": "Crée ou met à jour un plan Markdown dans le projet sans appliquer de modifications.",
+    "barPermEdits": "modifier les fichiers",
+    "barPermAll": "tout autoriser",
+    "barPermPlan": "plan seulement",
+    "barPermTip": "Ce que le modèle peut faire sans demander. Pour le reste, une demande d'autorisation apparaît.",
+    "barEffort": "effort",
+    "barEffortDefault": "par défaut",
+    "barEffortTip": "Combien le modèle raisonne avant de répondre, dans ce chat. Les niveaux sont ceux pris en charge par le modèle (Qwen4 n'a pas de niveau « moyen »). Pour désactiver le raisonnement, utilisez le réglage du raisonnement dans les Paramètres. S'applique dès le prochain tour. Le changer dans un chat déjà commencé fait retraiter tout l'historique une fois : mieux vaut le choisir au début.",
+    "barLive": "Texte en direct",
+    "barLiveTip": "Affiche la réflexion et la réponse pendant que le modèle les écrit, sans attendre la fin. Augmente un peu le trafic.",
+    "barEffortSaved": "effort mis à jour pour les prochains tours",
+    "barEffortReload": "effort mis à jour — le prochain tour retraite tout l'historique (une seule fois)",
+    "barPlanOn": "Mode plan activé — le prochain tour créera/mettra à jour un plan Markdown sans l'appliquer",
+    "barPlanOff": "Mode plan désactivé",
+    "barLiveOn": "texte en direct activé — vous verrez la réflexion et la réponse au fur et à mesure (dès le prochain tour)",
+    "barLiveOff": "texte en direct désactivé",
+    "lvMinimal": "minimal",
+    "lvLow": "faible",
+    "lvMedium": "moyen",
+    "lvHigh": "élevé",
+    "lvXhigh": "très élevé",
+    "lvMax": "maximal",
     "language": "Langue",
     "basic": "Basique",
     "advanced": "Avancé",
@@ -51,7 +74,7 @@
     ],
     "small_gguf": [
       "GGUF petit LLM",
-      "Fichier du petit LLM pour les requêtes rapides. Laisse vide si tu ne veux pas lancer petit LLM."
+      "Fichier du petit LLM pour les requêtes rapides. Si tu n’en veux pas, utilise « Désactiver petit LLM »."
     ],
     "big_mlx": [
       "MLX grand LLM",

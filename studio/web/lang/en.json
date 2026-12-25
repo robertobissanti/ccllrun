@@ -1,5 +1,28 @@
 {
   "ui": {
+    "barPlan": "Plan mode",
+    "barPlanTip": "Create or update a Markdown plan in the project without implementing changes.",
+    "barPermEdits": "file edits",
+    "barPermAll": "allow everything",
+    "barPermPlan": "plan only",
+    "barPermTip": "What the model can do without asking. For anything else a permission request appears.",
+    "barEffort": "effort",
+    "barEffortDefault": "default",
+    "barEffortTip": "How much the model reasons before answering, in this chat. The levels are those the model supports (Qwen4 has no “medium”). To turn reasoning off, use “Reasoning effort” in Settings. Applies from the next turn. Changing it in a chat already started makes the model reprocess the whole history once: better to choose it at the start.",
+    "barLive": "Live text",
+    "barLiveTip": "Shows thinking and answer while the model writes them, instead of waiting for the end. Slightly more traffic.",
+    "barEffortSaved": "effort updated for the next turns",
+    "barEffortReload": "effort updated — the next turn reprocesses the whole history (once)",
+    "barPlanOn": "Plan mode on — the next turn will create/update a Markdown plan without implementing",
+    "barPlanOff": "Plan mode off",
+    "barLiveOn": "live text on — you will see thinking and answer as they arrive (from the next turn)",
+    "barLiveOff": "live text off",
+    "lvMinimal": "minimal",
+    "lvLow": "low",
+    "lvMedium": "medium",
+    "lvHigh": "high",
+    "lvXhigh": "very high",
+    "lvMax": "maximum",
     "language": "Language",
     "basic": "Basic",
     "advanced": "Advanced",
@@ -51,7 +74,7 @@
     ],
     "small_gguf": [
       "Small LLM GGUF",
-      "Light model file for quick requests. Leave it empty if you do not want a small LLM."
+      "Light model file for quick requests. To do without a small LLM, use “Disable small LLM”."
     ],
     "big_mlx": [
       "Large LLM MLX",

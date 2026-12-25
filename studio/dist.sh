@@ -14,5 +14,5 @@ rm -f "$out"/ccllrun-*
 ditto -c -k --norsrc --keepParent "$tmp/src/studio/ccllrun Studio.app" "$out/ccllrun-Studio-$version-macos-arm64.zip"
 git archive --format=tar.gz --prefix="ccllrun-$version/" -o "$out/ccllrun-$version-linux-windows-wsl2.tar.gz" HEAD \
   ccllrun proxy.py ggufinfo.py tune.py config.example.json LICENSE README.md README_it.md examples \
-  studio/server.py studio/permtool.py studio/web
+  docs/screenshots studio/server.py studio/permtool.py studio/web studio/native/LICENSE.DStudio
 (cd "$out" && shasum -a 256 ccllrun-*.zip ccllrun-*.tar.gz > SHA256SUMS.txt && cat SHA256SUMS.txt)
