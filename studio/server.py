@@ -48,7 +48,38 @@ import sys
 from urllib.parse import parse_qs, quote_plus, urlparse
 from pathlib import Path
 
-from aiohttp import web, ClientSession, ClientTimeout
+
+def bootstrap_venv():
+    """First run without the CLI (downloaded app, `make serve`): create the same
+    ~/.ccllrun/venv as the launcher and restart in it (same pid).
+    Primo avvio senza la CLI: crea lo stesso venv del launcher e riparte da li'."""
+    venv = Path.home() / ".ccllrun/venv"
+    py = venv / "bin/python"
+    if os.environ.get("STUDIO_BOOTSTRAPPED"):
+        sys.exit("[studio] aiohttp non si carica nemmeno dopo l'installazione: cancella "
+                 f"{venv} e riprova")
+    if not py.exists():
+        base = sys.executable if sys.version_info >= (3, 10) else next(
+            filter(None, (shutil.which(f"python3.{n}") for n in range(20, 9, -1))), None)
+        if not base:
+            sys.exit("[studio] serve Python 3.10 o successivo (macOS: brew install python)")
+        print("[studio] primo avvio: creo il venv...", flush=True)
+        if subprocess.run([base, "-m", "venv", str(venv)]).returncode:
+            shutil.rmtree(venv, ignore_errors=True)
+            sys.exit("[studio] creazione venv fallita (su Debian/Ubuntu: apt install python3-venv)")
+    if subprocess.run([str(py), "-m", "pip", "install", "-q", "aiohttp", "pymupdf"]).returncode:
+        sys.exit("[studio] installazione di aiohttp e pymupdf fallita: controlla la rete")
+    os.environ["STUDIO_BOOTSTRAPPED"] = "1"
+    os.execv(str(py), [str(py), *sys.argv])
+
+
+try:
+    from aiohttp import web, ClientSession, ClientTimeout
+except ImportError:
+    if __name__ != "__main__":
+        raise
+    bootstrap_venv()
+os.environ.pop("STUDIO_BOOTSTRAPPED", None)
 
 # POSIX-only modules: missing on Windows -> terminal/lock degrade gracefully.
 # Moduli solo POSIX: assenti su Windows -> terminale/lock degradano senza errori.

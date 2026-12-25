@@ -7,8 +7,9 @@
 **Claude Code su modelli locali. Senza cloud.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Versione](https://img.shields.io/badge/versione-0.1-d97757)](#ccllrun-studio-app-macos)
-[![Platform](https://img.shields.io/badge/platform-macOS%20Apple%20Silicon-black?logo=apple)](#requisiti)
+[![Versione](https://img.shields.io/badge/versione-0.1-d97757)](https://github.com/robertobissanti/ccllrun/releases/latest)
+[![Download](https://img.shields.io/github/downloads/robertobissanti/ccllrun/total?label=download&color=success)](https://github.com/robertobissanti/ccllrun/releases)
+[![Platform](https://img.shields.io/badge/piattaforma-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows%20(WSL2)-black)](#requisiti)
 [![100% Local](https://img.shields.io/badge/AI-100%25%20locale-success)](#)
 [![Engine](https://img.shields.io/badge/engine-llama.cpp-blue)](https://github.com/ggml-org/llama.cpp)
 [![MLX](https://img.shields.io/badge/backend-MLX-5E5CE6)](https://github.com/ml-explore/mlx)
@@ -35,13 +36,25 @@ Tutto resta sulla tua macchina: di default l'engine ascolta solo su `127.0.0.1`,
 
 Versione corrente di Studio: **0.1 (0.1)**. Autore/contatto: **Roberto Bissanti** — [roberto.bissanti@gmail.com](mailto:roberto.bissanti@gmail.com). Licenza: **MIT**.
 
+## Download
+
+Dall'[ultima release](https://github.com/robertobissanti/ccllrun/releases/latest):
+
+| Sistema | File | Come si avvia |
+|---|---|---|
+| **macOS** 12+, Apple Silicon | `ccllrun-Studio-…-macos-arm64.zip` | decomprimi, sposta `ccllrun Studio.app` in Applicazioni, poi vedi [prima apertura](#app-scaricata-prima-apertura) |
+| **Linux** | `ccllrun-…-linux-windows-wsl2.tar.gz` | estrai, poi `./ccllrun` per la CLI o `python3 studio/server.py` per Studio su `http://127.0.0.1:8770` |
+| **Windows** 10/11 | lo stesso file di Linux | dentro [WSL2](https://learn.microsoft.com/windows/wsl/install): non c'è una versione Windows nativa |
+
+I modelli, `llama-server` e Claude Code non sono inclusi: vedi i requisiti più sotto. Al primo avvio i componenti Python si installano in `~/.ccllrun/venv` (serve la rete).
+
 ## Partenza in 30 secondi
 
 ```bash
 git clone https://github.com/robertobissanti/ccllrun.git
 cd ccllrun && chmod +x ccllrun
 sudo ln -sf "$PWD/ccllrun" /usr/local/bin/ccllrun
-cp config.example.json ~/.ccllrun/config.json   # poi sistema i path dei GGUF
+mkdir -p ~/.ccllrun && cp config.example.json ~/.ccllrun/config.json   # poi sistema i path dei GGUF
 ccllrun                                          # avvia tutto e apre Claude Code
 ```
 
@@ -238,17 +251,17 @@ La pagina Stato è volutamente operativa: se lo stack è vivo solo in parte, o s
 
 ### Compilazione e Gatekeeper (firma del codice)
 
-L'app **non viene distribuita già compilata**: la costruisci tu con `make`. È una scelta voluta — aggira completamente il problema delle firme macOS:
+Compilata dai sorgenti con `make`, l'app si apre normalmente, senza avvisi.
 
-- **Compilata dai sorgenti** (la via supportata): un'app costruita in locale non ha l'attributo di quarantena, e su Apple Silicon il linker applica da solo una firma ad-hoc. Si apre normalmente, senza avvisi.
-- **Se la `.app` ti arriva da altrove** (zip, AirDrop, un altro Mac): macOS la mette in quarantena e Gatekeeper dirà che è *"danneggiata o di uno sviluppatore non identificato"*. O la ricompili dai sorgenti (consigliato), o togli la quarantena e ri-firmi ad-hoc:
+#### App scaricata: prima apertura
 
-  ```bash
-  xattr -dr com.apple.quarantine "ccllrun Studio.app"
-  codesign --force --deep -s - "ccllrun Studio.app"
-  ```
+L'app nelle [release](https://github.com/robertobissanti/ccllrun/releases) ha una firma ad hoc, non un Apple Developer ID, quindi macOS la blocca la prima volta. Aprila una volta, poi vai in **Impostazioni di Sistema → Privacy e sicurezza** e scegli **Apri comunque**. Oppure, dal terminale:
 
-- **Per chi volesse distribuire binari**: serve un certificato Apple Developer ID (`codesign -s "Developer ID Application: …"` + notarizzazione con `xcrun notarytool submit`). Fino ad allora, "compila dai sorgenti" è l'unica via senza attriti — e richiede secondi: il wrapper è un singolo piccolo file C++.
+```bash
+xattr -dr com.apple.quarantine "/Applications/ccllrun Studio.app"
+```
+
+Se preferisci evitarlo, compilala dai sorgenti: bastano pochi secondi. Per chi mantiene il progetto, `make dist` crea i file della release dall'ultimo commit.
 
 > Ricompilare dopo ogni `git pull` è comunque buona pratica: `make` aggiorna anche le copie di `server.py`, `ccllrun` e della web UI incorporate nell'app.
 

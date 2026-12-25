@@ -9,3 +9,4 @@ riassunto.md
 *.bak
 # guida interna per sessioni AI, non pubblicare su GitHub
 CLAUDE.md
+dist/

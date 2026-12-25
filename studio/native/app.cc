@@ -49,7 +49,7 @@ static int pick_free_port(int start) {
     return start;
 }
 
-static int wait_for_port(int port, int timeout_ms) {
+static int wait_for_port(int port, int timeout_ms, pid_t child) {
     for (int waited = 0; waited <= timeout_ms; waited += 100) {
         int fd = socket(AF_INET, SOCK_STREAM, 0);
         if (fd < 0) return 0;
@@ -61,6 +61,7 @@ static int wait_for_port(int port, int timeout_ms) {
         int r = connect(fd, (struct sockaddr *)&a, sizeof a);
         close(fd);
         if (r == 0) return 1;
+        if (waitpid(child, NULL, WNOHANG) == child) return -1;   /* server morto */
         usleep(100 * 1000);
     }
     return 0;
@@ -82,6 +83,16 @@ static void resources_dir(char *out, size_t cap) {
     snprintf(cand, sizeof cand, "%s/../server.py", dir);   /* lancio da studio/native */
     if (stat(cand, &st) == 0) { snprintf(out, cap, "%s/..", dir); return; }
     snprintf(out, cap, "%s", dir);
+}
+
+static void show_alert(const char *title, const char *text) {
+    [NSApplication sharedApplication];
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+    [NSApp activateIgnoringOtherApps:YES];
+    NSAlert *a = [[NSAlert alloc] init];
+    a.messageText = [NSString stringWithUTF8String:title];
+    a.informativeText = [NSString stringWithUTF8String:text];
+    [a runModal];
 }
 
 static pid_t g_server_pid = 0;
@@ -111,7 +122,14 @@ int main(void) {
     const char *home = getenv("HOME");
     snprintf(venv_py, sizeof venv_py, "%s/.ccllrun/venv/bin/python", home ? home : "");
     struct stat st;
-    const char *python = (stat(venv_py, &st) == 0) ? venv_py : "python3";
+    int first_run = stat(venv_py, &st) != 0;       /* server.py crea il venv e riparte */
+    const char *python = first_run ? "python3" : venv_py;
+
+    /* dal Finder il PATH e' solo /usr/bin:/bin: aggiungi Homebrew per trovare python3 */
+    char path[8192];
+    const char *old = getenv("PATH");
+    snprintf(path, sizeof path, "/opt/homebrew/bin:/usr/local/bin:%s", old ? old : "/usr/bin:/bin");
+    setenv("PATH", path, 1);
 
     const char *env_port = getenv("STUDIO_PORT");
     int port = env_port ? atoi(env_port) : pick_free_port(8770);
@@ -124,6 +142,11 @@ int main(void) {
         perror("exec server.py");
         return 1;
     }
+
+    if (first_run)
+        show_alert("Primo avvio di ccllrun Studio",
+                   "Installo i componenti Python in ~/.ccllrun/venv (serve la rete, circa un minuto). "
+                   "La finestra si apre da sola appena finito.");
 
     pid_t pid = fork();
     if (pid < 0) { perror("fork"); return 1; }
@@ -142,7 +165,16 @@ int main(void) {
     g_on_terminate = stop_server;
     atexit(stop_server);
 
-    if (!wait_for_port(port, 8000))
+    int up = wait_for_port(port, first_run ? 300000 : 8000, pid);
+    if (up < 0) {
+        g_server_pid = 0;
+        show_alert("ccllrun Studio non si avvia",
+                   "Il server di Studio si e' chiuso. Servono Python 3.10 o successivo "
+                   "(brew install python) e, al primo avvio, la rete. Per i dettagli apri dal "
+                   "Terminale: ccllrun Studio.app/Contents/MacOS/ccllrun-studio");
+        return 1;
+    }
+    if (!up)
         fprintf(stderr, "ccllrun Studio: server non pronto su :%d, apro comunque la finestra\n", port);
 
     char url[96];

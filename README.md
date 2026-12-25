@@ -7,8 +7,9 @@
 **Claude Code on local models. No cloud.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.1-d97757)](#ccllrun-studio-macos-app)
-[![Platform](https://img.shields.io/badge/platform-macOS%20Apple%20Silicon-black?logo=apple)](#requirements)
+[![Version](https://img.shields.io/badge/version-0.1-d97757)](https://github.com/robertobissanti/ccllrun/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/robertobissanti/ccllrun/total?label=downloads&color=success)](https://github.com/robertobissanti/ccllrun/releases)
+[![Platform](https://img.shields.io/badge/platform-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows%20(WSL2)-black)](#requirements)
 [![100% Local](https://img.shields.io/badge/AI-100%25%20local-success)](#)
 [![Engine](https://img.shields.io/badge/engine-llama.cpp-blue)](https://github.com/ggml-org/llama.cpp)
 [![MLX](https://img.shields.io/badge/backend-MLX-5E5CE6)](https://github.com/ml-explore/mlx)
@@ -35,13 +36,25 @@ Everything stays on your machine: by default the engine listens on `127.0.0.1` o
 
 Current Studio version: **0.1 (0.1)**. Author/contact: **Roberto Bissanti** — [roberto.bissanti@gmail.com](mailto:roberto.bissanti@gmail.com). License: **MIT**.
 
+## Download
+
+From the [latest release](https://github.com/robertobissanti/ccllrun/releases/latest):
+
+| System | File | How to start |
+|---|---|---|
+| **macOS** 12+, Apple Silicon | `ccllrun-Studio-…-macos-arm64.zip` | unzip, move `ccllrun Studio.app` to Applications, then see [first opening](#downloaded-app-first-opening) |
+| **Linux** | `ccllrun-…-linux-windows-wsl2.tar.gz` | extract, then `./ccllrun` for the CLI or `python3 studio/server.py` for Studio at `http://127.0.0.1:8770` |
+| **Windows** 10/11 | same file as Linux | inside [WSL2](https://learn.microsoft.com/windows/wsl/install): there is no native Windows version |
+
+The models, `llama-server` and Claude Code are not included: see [Requirements](#requirements). On first run the Python components are installed into `~/.ccllrun/venv` (network needed).
+
 ## 30-second start
 
 ```bash
 git clone https://github.com/robertobissanti/ccllrun.git
 cd ccllrun && chmod +x ccllrun
 sudo ln -sf "$PWD/ccllrun" /usr/local/bin/ccllrun
-cp config.example.json ~/.ccllrun/config.json   # then fix the GGUF paths
+mkdir -p ~/.ccllrun && cp config.example.json ~/.ccllrun/config.json   # then fix the GGUF paths
 ccllrun                                          # starts everything, opens Claude Code
 ```
 
@@ -238,17 +251,17 @@ The Status page is intentionally operational: if the stack is only partially ali
 
 ### Building and Gatekeeper (code signing)
 
-The app is **not distributed pre-built**: you compile it yourself with `make`. This is deliberate — it sidesteps macOS code-signing entirely:
+Built from source with `make`, the app opens normally, with no warnings.
 
-- **Built from source** (the supported path): a locally-built app carries no quarantine attribute, and on Apple Silicon the linker applies an ad-hoc signature automatically. It opens normally, no warnings.
-- **If you ever get the `.app` from somewhere else** (zip, AirDrop, another machine): macOS quarantines it and Gatekeeper will claim it is *"damaged or from an unidentified developer"*. Either rebuild it from source (recommended), or remove the quarantine flag and re-sign ad-hoc:
+#### Downloaded app: first opening
 
-  ```bash
-  xattr -dr com.apple.quarantine "ccllrun Studio.app"
-  codesign --force --deep -s - "ccllrun Studio.app"
-  ```
+The app in the [releases](https://github.com/robertobissanti/ccllrun/releases) is signed ad hoc, not with an Apple Developer ID, so macOS blocks it the first time. Open it once, then go to **System Settings → Privacy & Security** and choose **Open Anyway**. Or, from the terminal:
 
-- **For maintainers who want to distribute binaries**: you need an Apple Developer ID certificate (`codesign -s "Developer ID Application: …"` + `xcrun notarytool submit` for notarization). Until then, "build from source" is the only friction-free path — and it takes seconds, the wrapper is a single small C++ file.
+```bash
+xattr -dr com.apple.quarantine "/Applications/ccllrun Studio.app"
+```
+
+If you prefer not to do this, build it from source: it takes seconds. For maintainers, `make dist` creates the release files from the last commit.
 
 > Rebuilding after every `git pull` is good practice anyway: `make` also refreshes the app's embedded copies of `server.py`, `ccllrun` and the web UI.
 
