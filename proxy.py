@@ -51,14 +51,17 @@ canonical JSON (sort_keys). See CLAUDE.md.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
 import os
+import re
+import sys
 import time
 from typing import Any, Iterator
 
-from aiohttp import ClientSession, ClientTimeout, web
+from aiohttp import ClientConnectionError, ClientSession, ClientTimeout, web
 
 # --------------------------------------------------------------------------- #
 # 1. Config / env  -  Configurazione
@@ -91,6 +94,7 @@ ALLOWED_BLOCKS = {"text", "image", "tool_use", "tool_result", "tool_reference"}
 HOP_BY_HOP = {"host", "content-length", "accept-encoding", "connection"}
 RESP_SKIP = {"content-length", "transfer-encoding", "content-encoding", "connection"}
 CONNECT_TIMEOUT = 30  # seconds; no total/read timeout (long prefill / streaming)
+LOADING_WAIT = 120   # seconds to wait for a model that is still loading / attesa del caricamento
 
 logging.basicConfig(level=logging.INFO, format="[ccrun-proxy] %(message)s")
 log = logging.getLogger("ccrun")
@@ -398,6 +402,45 @@ def mark_repeated_tool_calls(body: dict) -> int:
     return marked
 
 
+# Crash hint / Suggerimento sui crash. On macOS libc overflow checks kill the process
+# with a silent SIGTRAP (rc=133): no message, and the bug often vanishes with -O0 or
+# ASan. Seen with Qwen4: 40 minutes of guesses, never opening the crash report that
+# names the function. The first crashing Bash result gets a pointer to it. Depends
+# only on the history -> stable rendering, prompt cache preserved.
+# Su macOS i controlli di overflow della libc terminano il processo con un SIGTRAP
+# muto. Il primo risultato Bash con un crash riceve l'indicazione del crash report.
+CRASH_HINT = os.environ.get("CCRUN_CRASH_HINT", "1" if sys.platform == "darwin" else "0") == "1"
+CRASH_RE = re.compile(r"\b(?:rc|exit|(?:exit[ _]?)?code|status)\s*[=:]?\s*(?:132|133|134|138|139)\b"
+                      r"|trace trap|Trace/BPT trap|segmentation fault|Abort trap: |Bus error: ", re.I)
+CRASH_NOTE = ("A program crashed (133 = SIGTRAP, 134 = SIGABRT, 138 = SIGBUS, 139 = SIGSEGV). macOS wrote "
+              "a crash report with the stack trace: before guessing, read the newest "
+              "~/Library/Logs/DiagnosticReports/<program>-*.ips (JSON after the first line; look at the "
+              "frames of the triggered thread). __chk_fail_overflow means a wrong size passed to "
+              "memmove/memcpy/strcpy. If the crash changes with compiler flags, suspect an uninitialized "
+              "variable: cc -Wconditional-uninitialized (not included in -Wall -Wextra).")
+
+
+def hint_crash(body: dict) -> int:
+    """Append CRASH_NOTE to the first Bash tool_result that shows a crash."""
+    if not CRASH_HINT:
+        return 0
+    bash = set()
+    for msg in body.get("messages") or []:
+        content = msg.get("content")
+        for block in content if isinstance(content, list) else []:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "tool_use" and block.get("name") == "Bash":
+                bash.add(block.get("id"))
+            elif block.get("type") == "tool_result" and block.get("tool_use_id") in bash \
+                    and CRASH_RE.search(_result_key(block.get("content"))):
+                note = text_block(f"<system-reminder>\n{CRASH_NOTE}\n</system-reminder>")
+                res = block.get("content")
+                block["content"] = res + [note] if isinstance(res, list) else f"{res or ''}\n\n{note['text']}"
+                return 1
+    return 0
+
+
 def transform_body(body: dict) -> dict:
     """Apply all sanitizing steps in place and log a one-line summary."""
     stats = {"patterns": 0, "pdf": 0, "thinking": 0, "other": 0}
@@ -439,6 +482,8 @@ def transform_body(body: dict) -> dict:
     repeated = mark_repeated_tool_calls(body)
     if repeated:
         stats["repeated"] = repeated
+    if hint_crash(body):
+        stats["crash_hint"] = 1
     if any(stats.values()):
         log.info("transform: %s", {k: v for k, v in stats.items() if v})
     return body
@@ -967,6 +1012,32 @@ async def upstream_effort(session: ClientSession, target: str) -> tuple[list[str
     return levels, False
 
 
+async def post_ready(session: ClientSession, target: str, url: str, body: bytes, headers: dict):
+    """POST that survives the two transient failures of llama-server: a pooled
+    keep-alive connection it has just closed (aiohttp does not retry a POST by itself:
+    the turn was lost with a 502) and a model still loading (503). Only before the
+    response starts, so nothing already streamed is repeated.
+    POST che supera i due errori transitori di llama-server: connessione keep-alive
+    appena chiusa (il turno andava perso con un 502) e modello in caricamento (503)."""
+    deadline = time.monotonic() + LOADING_WAIT
+    drops = 0
+    while True:
+        try:
+            up = await session.post(url, data=body, headers=headers)
+        except ClientConnectionError as exc:
+            drops += 1
+            if drops > 3:
+                raise
+            log.info("connessione a %s caduta (%s): riprovo", target, exc)
+            await asyncio.sleep(0.3 * drops)
+            continue
+        if up.status == 503 and time.monotonic() < deadline and b"loading model" in (await up.read()).lower():
+            up.release()
+            await asyncio.sleep(1)
+            continue
+        return up
+
+
 async def handle_messages_native(request: web.Request, data: dict | None,
                                  raw_body: bytes, target: str):
     """POST /v1/messages in anthropic mode: sanitize and forward (streaming kept)."""
@@ -984,8 +1055,8 @@ async def handle_messages_native(request: web.Request, data: dict | None,
         except Exception as exc:
             log.warning("transform saltato (%s), inoltro grezzo", exc)
     for attempt in (0, 1):
-        async with session.post(target + request.path_qs, data=body,
-                                headers=forward_headers(request)) as up:
+        async with await post_ready(session, target, target + request.path_qs, body,
+                                    forward_headers(request)) as up:
             if up.status < 400:
                 return await stream_passthrough(request, up)
             raw = await up.read()

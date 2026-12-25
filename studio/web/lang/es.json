@@ -213,6 +213,10 @@
       "Subagentes en LLM pequeño",
       "Con tool search activa, los subagentes usan el LLM pequeño: el prefill de las subtareas no carga el grande. Se ignora si tool search está apagada."
     ],
+    "cc_max_file_gb": [
+      "Tamaño máximo de archivo",
+      "Se detiene cualquier comando que escriba un archivo mayor: evita que un programa en bucle llene el disco. 0 = sin límite."
+    ],
     "kb_dir": [
       "Knowledge base",
       "Carpeta global añadida a Claude Code. Vacío significa desactivada."

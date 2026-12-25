@@ -84,6 +84,10 @@ CC_TOOL_SEARCH=0
 # With tool search ON, subagents run on the small model (CLAUDE_CODE_SUBAGENT_MODEL).
 # Con tool search attiva i subagent girano sul modello small.
 CC_SUBAGENT_SMALL=1
+# Max size (GiB) of any single file written by Claude Code and its commands; 0 = no cap.
+# Stops a looping program with redirected output before it fills the disk.
+# Dimensione massima (GiB) di ogni file scritto da Claude Code e dai suoi comandi; 0 = off.
+CC_MAX_FILE_GB=20
 
 # Where this script lives (symlinks resolved without `readlink -f`, which BSD lacks).
 # Dove vive lo script (symlink risolti senza `readlink -f`, assente su BSD).
@@ -144,7 +148,8 @@ apply_config() {  # apply_config <file>
     "PRESENCE_PENALTY presence_penalty" "MMPROJ mmproj" "MMPROJ_SMALL mmproj_small" "NO_SMALL no_small" \
     "EXTRA_BIG_FLAGS extra_big_flags" "EXTRA_SMALL_FLAGS extra_small_flags" \
     "CC_MAX_OUTPUT_TOKENS cc_max_output_tokens" "CC_AUTO_COMPACT_WINDOW cc_auto_compact_window" \
-    "CC_TOOL_SEARCH cc_tool_search" "CC_SUBAGENT_SMALL cc_subagent_small" <<'PY' 2>/dev/null
+    "CC_TOOL_SEARCH cc_tool_search" "CC_SUBAGENT_SMALL cc_subagent_small" \
+    "CC_MAX_FILE_GB cc_max_file_gb" <<'PY' 2>/dev/null
 import json, os, shlex, sys
 try:
     cfg = json.load(open(sys.argv[1]))
@@ -210,7 +215,7 @@ batch, batch_small, ubatch, ubatch_small, cache_reuse, cache_reuse_small, kv_typ
 reasoning_budget, reasoning_effort, reasoning_effort_small, spec_mtp, presence_penalty, mmproj, mmproj_small,
 pdf_mode, proxy_port, big_port, small_port, embed_port, embed_gguf, model_embed, embed_batch, kb_dir, model_big, model_small,
 no_small, extra_big_flags, extra_small_flags, llama_bin, mlx_bin, cc_auto_compact_window,
-cc_max_output_tokens, cc_tool_search, cc_subagent_small.
+cc_max_output_tokens, cc_tool_search, cc_subagent_small, cc_max_file_gb.
 EOF
 }
 
@@ -885,6 +890,13 @@ if [[ -n "$KB_DIR" ]]; then
   else
     echo "[ccllrun] nota: kb_dir non trovato, ignorato: $KB_PATH" >&2
   fi
+fi
+
+# File size cap, set here so that the servers and the proxy (already started) keep none.
+# bash counts 1024-byte blocks. Same rule in studio/server.py (file_limit_prefix).
+# Tetto ai file: qui, cosi' server e proxy (gia' avviati) ne restano fuori.
+if [[ "$CC_MAX_FILE_GB" =~ ^[0-9]+$ ]] && (( 10#$CC_MAX_FILE_GB > 0 )); then
+  ulimit -f $(( 10#$CC_MAX_FILE_GB * 1024 * 1024 )) 2>/dev/null || true
 fi
 
 ANTHROPIC_BASE_URL="http://127.0.0.1:$PORT" \

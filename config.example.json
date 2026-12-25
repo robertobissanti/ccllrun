@@ -46,5 +46,6 @@
   "studio_markdown": true,
   "studio_autostart": true,
   "cc_tool_search": false,
-  "cc_subagent_small": true
+  "cc_subagent_small": true,
+  "cc_max_file_gb": 20
 }

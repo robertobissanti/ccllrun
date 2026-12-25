@@ -213,6 +213,10 @@
       "Subagents on small LLM",
       "With tool search on, subagents run on the small LLM so sub-task prefill does not load the big one. Ignored when tool search is off."
     ],
+    "cc_max_file_gb": [
+      "Maximum file size",
+      "A command that writes a larger file is stopped, so a looping program cannot fill the disk. 0 = no limit."
+    ],
     "kb_dir": [
       "Knowledge base",
       "Global folder added to Claude Code. Empty means disabled."

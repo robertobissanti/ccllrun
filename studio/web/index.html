@@ -320,6 +320,17 @@
   .msg .think { color: var(--dim); font-size: 12px; border-left: 2px solid var(--border); padding-left: 10px;
                 margin-bottom: 8px; white-space: pre-wrap; }
   .msg .tools { color: var(--dim); font-size: 11.5px; font-family: var(--mono); }
+  details.toolRun { margin: 2px 0; }
+  details.toolRun summary { cursor: pointer; list-style: none; display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+  details.toolRun summary::-webkit-details-marker { display: none; }
+  details.toolRun summary > span { white-space: nowrap; }
+  details.toolRun .toolName { overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; }
+  details.toolRun .toolPrev { overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; opacity: .75; }
+  details.toolRun.err .toolSt { color: var(--err); }
+  details.toolRun pre { margin: 4px 0 6px; padding: 8px 10px; max-height: 320px; overflow: auto; white-space: pre-wrap;
+                        word-break: break-word; font: 11.5px/1.5 var(--mono); color: var(--text);
+                        background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+  details.toolRun pre.toolCmd { color: var(--dim); margin-bottom: 0; }
   /* streaming token-per-token (switch "Token live"): pensiero attenuato sopra,
      testo della risposta sotto. Sostituiti dal blocco finale a turno concluso. */
   .liveThink { color: var(--dim); font-size: 12px; border-left: 2px solid var(--border);
@@ -721,7 +732,10 @@
   :is(input:not([type=checkbox]):not([type=range]), select, textarea):focus-visible,
   :is(input, select, textarea):focus {
     border-color: var(--accent) !important; box-shadow: 0 0 0 3px var(--accent-ring); }
-  .cbox textarea:focus, #homeInp:focus, .cbox textarea:focus-visible, #homeInp:focus-visible { box-shadow: none; }
+  /* l'anello lo disegna il contenitore (.cbox / #box): senza !important vinceva la
+     regola generica qui sopra (:is() prende la specificita' piu' alta) e il campo
+     mostrava un secondo rettangolo dentro il riquadro */
+  .cbox textarea, #homeInp { border: none !important; box-shadow: none !important; }
   input[type=range]:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
   input[type=checkbox]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .sw input:focus-visible + .tk { box-shadow: 0 0 0 3px var(--accent-ring); border-color: var(--accent); }
@@ -1014,6 +1028,11 @@
           </select>
           <svg class="uiIcon chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
         </label>
+        <label class="permChip" id="effortChip" style="display:none" title="Quanto ragiona il modello prima di rispondere, in questa chat. I livelli sono quelli dichiarati dal template del modello. Vale dal turno successivo. A chat avviata il cambio fa rielaborare tutta la cronologia una volta: meglio sceglierlo all'inizio.">
+          <svg class="uiIcon" viewBox="0 0 24 24"><path d="M4 18a8 8 0 1 1 16 0"/><path d="m12 18 4-6"/></svg>
+          <select id="effortSel" aria-label="Effort"></select>
+          <svg class="uiIcon chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+        </label>
         <label class="permChip" id="liveChip" title="Mostra i token mentre il modello li produce (pensiero + risposta in tempo reale), invece dello spinner. Aumenta un po' il traffico.">
           <svg class="uiIcon" viewBox="0 0 24 24"><path d="M3 12h4l2 5 4-12 2 7h6"/></svg>
           <span>Token live</span>
@@ -1225,7 +1244,21 @@ sessions.forEach(s => {
 let current = null;          // id sessione aperta
 let homeDirs = [];           // cartelle scelte nel composer della home
 const orderedSessions = () => [...sessions].sort((a, b) => (b.pinned - a.pinned) || (b.ts - a.ts));
-const save = () => localStorage.setItem("sessions", JSON.stringify(sessions));
+/* Spazio finito (localStorage ~5 MB): si tolgono gli output dei comandi dalla chat
+   piu' vecchia che ne ha, invece di perdere il salvataggio dell'intera cronologia. */
+function save() {
+  for (;;) {
+    try { localStorage.setItem("sessions", JSON.stringify(sessions)); return; }
+    catch (e) {
+      const old = [...sessions].sort((a, b) => a.ts - b.ts).flatMap(s => {
+        const bs = (s.msgs || []).flatMap(m => m.transcript || []).filter(b => b.out);
+        return bs.length ? [bs] : [];
+      })[0];
+      if (!old) { console.warn("cronologia non salvata:", e); return; }
+      old.forEach(b => { b.out = null; });
+    }
+  }
+}
 const cur = () => sessions.find(s => s.id === current);
 
 /* ============ navigazione ============ */
@@ -1385,10 +1418,15 @@ async function startDownload(file) {
   loadDownloads();
 }
 
+const DL_ACTIVE = new Set(["queued", "running", "downloading"]);
 async function loadDownloads() {
   try {
     const j = await fetchJson(apiUrl("/api/models/downloads"));
     renderDownloads(j.downloads || []);
+    // a riposo niente polling: startDownload() richiama loadDownloads() e lo riavvia
+    if (!(j.downloads || []).some(d => DL_ACTIVE.has(d.status))) {
+      clearInterval(downloadTimer); downloadTimer = null; return;
+    }
   } catch {}
   if (!downloadTimer) downloadTimer = setInterval(loadDownloads, 1500);
 }
@@ -1774,6 +1812,7 @@ function openChat(id) {
   $("#permSel").value = s.permMode || "acceptEdits";
   $("#planMode").checked = !!s.planMode;
   $("#planChip").classList.toggle("on", !!s.planMode);
+  renderEffort();
   $("#msgs").innerHTML = "";
   s.msgs.forEach(m => {
     if (m.role !== "user" && m.role !== "assistant") return;
@@ -1817,6 +1856,28 @@ $("#planMode").onchange = () => {
   $("#stats").textContent = s.planMode
     ? "Plan mode attivo — il prossimo turno produrrà/aggiornerà un piano Markdown senza implementare"
     : "Plan mode disattivato";
+};
+/* Effort per chat: solo i livelli che il template del modello dichiara (/props).
+   Nessun livello (modello senza effort, --reasoning off, stack fermo) = niente menu. */
+const EFFORT_LABEL = { minimal: "minimo", low: "basso", medium: "medio", high: "alto", xhigh: "molto alto", max: "massimo" };
+function renderEffort() {
+  const s = cur(), big = lastStatus?.servers?.big || {}, levels = big.effort_levels || [];
+  $("#effortChip").style.display = s && levels.length ? "" : "none";
+  if (!s || !levels.length) return;
+  const def = big.reasoning_effort || "high";
+  const html = `<option value="">effort: ${EFFORT_LABEL[def] || def} (predefinito)</option>` +
+    levels.map(l => `<option value="${esc(l)}">effort: ${esc(EFFORT_LABEL[l] || l)}</option>`).join("");
+  const sel = $("#effortSel");
+  if (sel._html !== html) { sel._html = html; sel.innerHTML = html; }   // non chiudere il menu aperto
+  sel.value = levels.includes(s.effort) ? s.effort : "";
+}
+$("#effortSel").onchange = () => {
+  const s = cur(); if (!s) return;
+  s.effort = $("#effortSel").value; save();
+  // il template scrive l'effort in testa al prompt: cambiarlo invalida tutta la KV cache
+  $("#stats").textContent = s.msgs?.length
+    ? "effort aggiornato — il prossimo turno rielabora tutta la cronologia (una volta sola)"
+    : "effort aggiornato per i prossimi turni";
 };
 /* Token live: preferenza UI globale (non per-chat). Vale dal turno successivo. */
 const LIVE_TOK_KEY = "ccllrun.liveTokens";
@@ -1997,9 +2058,7 @@ function renderInto(content, m) {
   if (m.transcript?.length) {
     for (const b of m.transcript) {
       if (b.t === "tool") {
-        const el = document.createElement("div");
-        el.className = "tools"; el.textContent = b.v;
-        content.appendChild(el);
+        content.appendChild(toolEl(b));
       } else if (b.t === "think") {
         content.appendChild(thinkEl(b.v));
       } else {
@@ -2045,6 +2104,41 @@ function summarizeToolUse(name, input) {
   const i = input || {};
   const arg = i.file_path || i.path || i.pattern || i.command || i.query || i.url || "";
   return "🔧 " + name + (arg ? "(" + String(arg).split("/").slice(-2).join("/").slice(0, 60) + ")" : "");
+}
+
+/* testo del risultato di un tool; tiene testa e coda (gli errori stanno in fondo) */
+const TOOL_OUT_MAX = 6000;
+function toolResultText(content) {
+  const txt = (typeof content === "string" ? content
+    : (content || []).map(c => c.type === "text" ? c.text : c.type === "image" ? "[immagine]"
+        : c.type === "tool_reference" ? "[tool caricato: " + c.tool_name + "]" : "").filter(Boolean).join("\n"))
+    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").trim();
+  if (txt.length <= TOOL_OUT_MAX) return txt;
+  const half = TOOL_OUT_MAX / 2;
+  return txt.slice(0, half) + `\n\n… ${txt.length - TOOL_OUT_MAX} caratteri omessi …\n\n` + txt.slice(-half);
+}
+/* riga di un tool con il risultato apribile. b.out: undefined = in corso o chat
+   salvata prima di questa funzione, null = tolto per spazio, altrimenti testo */
+function toolEl(b, live = false) {
+  const el = document.createElement("details");
+  el.className = "tools toolRun";
+  el.innerHTML = `<summary><span class="toolSt"></span><span class="toolName"></span><span class="toolPrev"></span></summary>`;
+  el.querySelector(".toolName").textContent = b.v;
+  const cmd = b.name === "Bash" ? b.input?.command : "";
+  el.update = () => {
+    const done = b.out !== undefined;
+    el.classList.toggle("err", !!b.err);
+    el.querySelector(".toolSt").textContent = done ? (b.err ? "✕" : "✓") : live ? "…" : "";
+    el.querySelector(".toolPrev").textContent = b.out ? b.out.split("\n").filter(l => l.trim()).pop().slice(0, 160) : "";
+    el.querySelectorAll("pre").forEach(p => p.remove());
+    const pre = (cls, txt) => { const p = document.createElement("pre"); p.className = cls; p.textContent = txt; el.appendChild(p); };
+    if (cmd) pre("toolCmd", "$ " + cmd);
+    pre("toolOut", b.out || (b.out === null ? "(risultato rimosso per liberare spazio)"
+      : done ? "(nessun output)" : live ? "(in esecuzione…)" : "(risultato non salvato)"));
+    if (b.err && b.name === "Bash") el.open = true;     // un comando fallito si vede subito
+  };
+  el.update();
+  return el;
 }
 
 /* ============ PANNELLO LATERALE ============
@@ -2462,25 +2556,58 @@ function usageStats(ev) {
   const cacheCreate = u.cache_creation_input_tokens || 0;
   const cacheRead = u.cache_read_input_tokens || 0;
   const total = u.total_tokens || input + output + cacheCreate + cacheRead;
-  return { input, output, total };
+  const prompt = input + cacheCreate + cacheRead;
+  return { input, output, total, cachePct: prompt && cacheRead ? Math.round(cacheRead * 100 / prompt) : null };
 }
 
-function formatInferStats(ev, elapsedMs, live = false) {
+function formatInferStats(ev, elapsedMs) {
   const secs = Math.max(0, elapsedMs / 1000);
-  const parts = [live ? "in corso" : `${ev?.num_turns ?? "?"} turni`, `${secs.toFixed(1)} s`];
-  const u = ev ? usageStats(ev) : { output: 0, total: 0 };
+  const parts = [`${ev?.num_turns ?? "?"} turni`, `${secs.toFixed(1)} s`];
+  const u = usageStats(ev || {});
   if (u.total) parts.push(`${u.total} token`);
+  if (u.cachePct != null) parts.push(`cache ${u.cachePct}%`);   // quota di prompt non rielaborata
   if (u.output && secs > 0) parts.push(`${(u.output / secs).toFixed(1)} tok/s`);
   return parts.join(" · ");
 }
 
-function startInferStats() {
+/* Riga di stato del turno, come nella CLI: (6s · ↓ 386 token · ragiona con effort alto).
+   I token del messaggio in arrivo sono contati dai delta (llama.cpp: uno per token;
+   se arrivano a blocchi, circa 4 caratteri per token) e sostituiti dal conteggio
+   esatto del server quando il messaggio finisce. */
+const newMeter = effort => ({ effort, done: 0, n: 0, chars: 0, exact: 0, phase: "legge il prompt", waiting: false });
+let meter = newMeter("");
+function meterTokens(m) {
+  return m.done + (m.exact || (m.chars > m.n * 12 ? Math.ceil(m.chars / 4) : m.n));
+}
+function meterEvent(m, e) {
+  if (e.type === "content_block_start") {
+    const b = e.content_block || {};
+    m.phase = b.type === "thinking" ? "ragiona" + (m.effort ? ` con effort ${m.effort}` : "")
+            : b.type === "tool_use" ? `prepara ${b.name}` : "scrive";
+  } else if (e.type === "content_block_delta") {
+    const d = e.delta || {}, t = d.thinking || d.text || d.partial_json;
+    if (t) { m.n++; m.chars += t.length; }
+  } else if (e.type === "message_delta") {
+    m.exact = e.usage?.output_tokens || 0;
+  } else if (e.type === "message_stop") {
+    m.done = meterTokens(m); m.n = m.chars = m.exact = 0;
+  }
+}
+function liveStats(m, elapsedMs, over = false) {
+  const t = Math.floor(elapsedMs / 1000), n = meterTokens(m);
+  const parts = [t < 60 ? `${t}s` : `${Math.floor(t / 60)}m ${t % 60}s`];
+  if (n) parts.push(`↓ ${n < 1000 ? n : (n / 1000).toFixed(1) + "k"} token`);
+  if (!over) parts.push(m.waiting ? "attende il tuo permesso" : m.phase);
+  return over ? "ultima · " + parts.join(" · ") : `(${parts.join(" · ")})`;
+}
+
+function startInferStats(effort) {
   inferStartedAt = performance.now();
+  meter = newMeter(effort);
   clearInterval(inferTimer);
-  $("#stats").textContent = formatInferStats(null, 0, true);
-  inferTimer = setInterval(() => {
-    $("#stats").textContent = formatInferStats(null, performance.now() - inferStartedAt, true);
-  }, 500);
+  const draw = () => { $("#stats").textContent = liveStats(meter, performance.now() - inferStartedAt); };
+  draw();
+  inferTimer = setInterval(draw, 250);
 }
 
 function stopInferStats(finalText) {
@@ -2558,13 +2685,12 @@ function sendMessage(forcedText) {
 }
 
 async function processQueue() {
-  streaming = true; updateComposer(); startInferStats();
+  streaming = true; updateComposer();
   while (queue.length) {
     const { s, text } = queue.shift();
     await runTurn(s, text);
   }
   streaming = false; updateComposer();
-  if (inferTimer) stopInferStats($("#stats").textContent.replace("in corso", "ultima"));
 }
 
 /* Il turno NON dipende dalla pagina visibile: il fumetto vive in activeTurn e
@@ -2587,8 +2713,13 @@ function showPermCard(p, content, here, autoAllow) {
       <button data-a="always">Consenti sempre (progetto)</button>
       <button data-a="deny">Nega</button>
     </div>`;
+  const close = txt => { card.dataset.done = "1"; card.querySelector(".pr").innerHTML = `<span class="done">${txt}</span>`; };
+  // la richiesta non esiste più lato server (scaduta o turno finito)
+  card.expire = () => { if (!card.dataset.done && !card.dataset.busy) close("⌛ scaduta: nessuna risposta"); };
   card.querySelectorAll("button").forEach(b => b.onclick = async () => {
     let j = {};
+    card.dataset.busy = "1";
+    card.querySelectorAll("button").forEach(x => x.disabled = true);
     try {
       j = await (await fetch("/api/perm/reply", { method: "POST",
         headers: { "Content-Type": "application/json", ...HDRS },
@@ -2596,21 +2727,28 @@ function showPermCard(p, content, here, autoAllow) {
                                behavior: b.dataset.a === "deny" ? "deny" : "allow",
                                always: b.dataset.a === "always" }) })).json();
     } catch {}
-    card.querySelector(".pr").innerHTML = `<span class="done">${
+    delete card.dataset.busy;
+    // mai scrivere "consentito" se il server non ha accettato la risposta
+    if (!j.ok) { close("⚠️ risposta non accettata: " + esc(j.error || "Studio non raggiungibile")); return; }
+    close(`${
       b.dataset.a === "deny" ? "✕ negato"
       : b.dataset.a === "always" ? "✓ consentito — regola salvata: " + esc(j.saved_rule || "")
-      : "✓ consentito"}</span>`;
+      : "✓ consentito"}`);
   });
   content.appendChild(card);
   if (here()) { refreshTall(); followBottom(); }
   // "tutto consentito" scelto a turno avviato: approva senza chiedere
   if (autoAllow && autoAllow()) card.querySelector('button[data-a="once"]').click();
+  return card;
 }
 
 async function runTurn(s, text) {
   const { div, content } = createMsg("bot");
   if (cur() === s) $("#msgs").appendChild(div);
   activeTurn = { sid: s.id, div };
+  const showLive = liveOn();
+  const big = lastStatus?.servers?.big || {}, eff = s.effort || big.reasoning_effort || "high";
+  startInferStats(big.effort_levels?.length ? EFFORT_LABEL[eff] || eff : "");
   const transcript = [];
   // segnaposto vuoto: l'attesa è già segnalata dallo spinner sopra il composer,
   // quindi nel fumetto non scriviamo "elaborazione…" (verrebbe solo rimosso al
@@ -2628,16 +2766,17 @@ async function runTurn(s, text) {
   // --- token live (--include-partial-messages): accumulo dei delta in due
   // elementi "vivi" (ragionamento + testo). Il blocco assistant finale rimpiazza
   // il testo vivo con la versione renderizzata; il ragionamento resta attenuato.
-  let liveThinkEl = null, liveTextEl = null, liveThinkText = "", liveThinkSaved = false;
+  let liveThinkEl = null, liveTextEl = null, liveThinkText = "";
+  const toolBlocks = new Map();       // tool_use_id -> { b, el }: il risultato arriva dopo
   const appendDelta = (kind, txt) => {
     if (pending) { pending.remove(); pending = null; }
     if (kind === "thinking") {
-      if (!liveThinkEl) { liveThinkEl = document.createElement("div"); liveThinkEl.className = "liveThink"; content.appendChild(liveThinkEl); }
-      liveThinkEl.textContent += txt;
+      if (!liveThinkEl) { liveThinkEl = document.createElement("div"); liveThinkEl.className = "liveThink"; liveThinkEl.append(""); content.appendChild(liveThinkEl); }
+      liveThinkEl.firstChild.appendData(txt);   // += rileggerebbe tutto il testo a ogni token
       liveThinkText += txt;
     } else {
-      if (!liveTextEl) { liveTextEl = document.createElement("div"); liveTextEl.className = "liveText liveCaret"; content.appendChild(liveTextEl); }
-      liveTextEl.textContent += txt;
+      if (!liveTextEl) { liveTextEl = document.createElement("div"); liveTextEl.className = "liveText liveCaret"; liveTextEl.append(document.createTextNode("")); content.appendChild(liveTextEl); }
+      liveTextEl.firstChild.appendData(txt);
     }
   };
   const finalizeLiveText = () => {   // il blocco testo definitivo arriva: chiudi il vivo
@@ -2645,28 +2784,36 @@ async function runTurn(s, text) {
   };
   const finalizeLiveThink = () => {
     if (liveThinkEl) liveThinkEl.classList.remove("liveCaret");
-    if (liveThinkText.trim() && !liveThinkSaved) {
-      liveThinkSaved = true;
-      transcript.push({ t: "think", v: liveThinkText.trim() });
-    }
+    if (liveThinkText.trim()) transcript.push({ t: "think", v: liveThinkText.trim() });
+    liveThinkText = ""; liveThinkEl = null;      // dopo un tool il modello ragiona di nuovo: blocco nuovo
+  };
+  let layoutTimer = 0;                // con i token live: misure al massimo 10 volte al secondo
+  const layoutSoon = () => {
+    if (!layoutTimer) layoutTimer = setTimeout(() => { layoutTimer = 0; if (here()) { refreshTall(); followBottom(); } }, 100);
   };
   const here = () => cur() === s;     // la chat di questo turno è quella visibile?
   // polling delle richieste di permesso in sospeso (permtool → /api/perm/ask).
   // permToken arriva nell'header X-Perm-Token della risposta di /api/claude e
   // compartimenta le card: ogni client vede solo quelle del proprio turno.
   let permToken = null;
-  const seenPerm = new Set();
+  const permCards = new Map();        // id -> card
+  let turnOver = false;               // un poll in volo a fine turno non aggiunge card
+  let permBusy = false;               // un poll alla volta: risposte mai fuori ordine
   const permTimer = setInterval(async () => {
-    if (!permToken) return;           // il turno non è ancora partito (o è in bypass)
+    if (!permToken || permBusy) return;   // il turno non è ancora partito (o è in bypass)
+    permBusy = true;
     try {
       const j = await (await fetch(`/api/perm/pending?token=${encodeURIComponent(permToken)}`)).json();
+      if (turnOver) return;
+      const live = new Set((j.pending || []).map(p => p.id));
+      meter.waiting = live.size > 0;
+      for (const [id, c] of permCards) if (!live.has(id)) c.expire();
       for (const p of j.pending || []) {
-        if (seenPerm.has(p.id)) continue;
-        seenPerm.add(p.id);
+        if (permCards.has(p.id)) continue;
         p._token = permToken;         // la reply deve riesibire il token
-        showPermCard(p, content, here, () => s.permMode === "bypassPermissions");
+        permCards.set(p.id, showPermCard(p, content, here, () => s.permMode === "bypassPermissions"));
       }
-    } catch {}
+    } catch {} finally { permBusy = false; }
   }, 1200);
   aborter = new AbortController();
   const t0 = performance.now(); let answer = "";
@@ -2682,7 +2829,7 @@ async function runTurn(s, text) {
       body: JSON.stringify({ prompt: text, cwd: s.dirs[0] || null,
                              add_dirs: s.dirs.slice(1), session_id: s.claudeSid || null,
                              permission_mode: s.planMode ? "plan" : (s.permMode || "acceptEdits"),
-                             tool_search: s.toolSearch, partial: liveOn() }) });
+                             tool_search: s.toolSearch, partial: true, effort: s.effort || "" }) });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "HTTP " + r.status);
     permToken = r.headers.get("X-Perm-Token") || null;   // abilita il polling dei permessi di questo turno
     const reader = r.body.getReader(); const dec = new TextDecoder(); let buf = "";
@@ -2698,12 +2845,26 @@ async function runTurn(s, text) {
         if (ev.type === "system" && ev.subtype === "init") {
           s.claudeSid = ev.session_id; save();
         } else if (ev.type === "stream_event") {
-          // delta token-per-token (solo con switch "Token live")
+          // delta token-per-token: contati sempre, scritti in chat solo con "Token live"
           const e = ev.event || {};
+          if (!ev.parent_tool_use_id) meterEvent(meter, e);
+          if (!showLive) continue;
           if (e.type === "content_block_delta") {
             const d = e.delta || {};
             if (d.type === "thinking_delta" && d.thinking) appendDelta("thinking", d.thinking);
             else if (d.type === "text_delta" && d.text) appendDelta("text", d.text);
+          }
+          layoutSoon();
+          continue;
+        } else if (ev.type === "user") {
+          // risultati dei tool (comandi, letture, ...): si agganciano alla loro riga
+          const c = ev.message?.content;
+          for (const r of Array.isArray(c) ? c : []) {
+            const hit = r.type === "tool_result" && toolBlocks.get(r.tool_use_id);
+            if (!hit) continue;
+            hit.b.out = toolResultText(r.content); if (r.is_error) hit.b.err = true;
+            hit.el.update();
+            meter.phase = "legge il prompt";
           }
         } else if (ev.type === "assistant") {
           // tutto ciò che Claude Code scrive, nell'ordine in cui lo scrive:
@@ -2717,8 +2878,13 @@ async function runTurn(s, text) {
               addBlock("body", block.text);
             } else if (block.type === "tool_use") {
               const sum = summarizeToolUse(block.name, block.input);
-              transcript.push({ t: "tool", v: sum, name: block.name, input: block.input });
-              addBlock("tools", sum);
+              const b = { t: "tool", v: sum, name: block.name, input: block.input };
+              transcript.push(b);
+              if (pending) { pending.remove(); pending = null; }
+              const el = toolEl(b, true);
+              content.appendChild(el);
+              toolBlocks.set(block.id, { b, el });
+              meter.phase = `esegue ${block.name}`;
               trackWork(s, block.name, block.input);
               if (here()) renderWork(s);
             }
@@ -2730,7 +2896,7 @@ async function runTurn(s, text) {
             addBlock("body", answer);
           }
           if (here()) {
-            stopInferStats(formatInferStats(ev, ev.duration_ms || (performance.now() - t0), false));
+            stopInferStats(formatInferStats(ev, ev.duration_ms || (performance.now() - t0)));
           }
         } else if (ev.type === "studio_error") {
           throw new Error(ev.error);
@@ -2753,7 +2919,8 @@ async function runTurn(s, text) {
                     content: answer ? answer + "\n\n" + msg : msg, transcript }); save();
     }
   }
-  clearInterval(permTimer);
+  clearInterval(permTimer); turnOver = true;
+  for (const c of permCards.values()) c.expire();
   if (pending) pending.remove();
   finalizeLiveThink();
   if (liveTextEl) liveTextEl.classList.remove("liveCaret");   // residuo senza blocco finale: tienilo, togli il cursore
@@ -2762,7 +2929,7 @@ async function runTurn(s, text) {
   for (const t of w.tasks) if (t.status === "run") t.status = "done";
   if (here()) renderWork(s);
   activeTurn = null; aborter = null;
-  if (!streaming) stopInferStats();
+  if (inferTimer) stopInferStats(liveStats(meter, performance.now() - inferStartedAt, true));   // interrotto o in un'altra chat
   if (here()) refreshTall();
 }
 $("#btnSend").onclick = () => sendMessage();
@@ -2805,6 +2972,7 @@ let lastStatus = null;
 async function refreshStatus() {
   try { lastStatus = await (await fetch("/api/status")).json(); } catch (e) { return; }
   const { servers: s, doctor, config } = lastStatus;
+  if (document.activeElement !== $("#effortSel")) renderEffort();
   renderLanBox();
   const eng = svcState(s.big, false).st;
   $("#engineDot").className = "dot " + (eng === "ready" ? "ok" : eng === "starting" ? "starting" : eng === "error" ? "err" : "off");
@@ -3039,6 +3207,8 @@ const CFG_SCHEMA = [
     d: "prefill più veloce con molti MCP (carica i tool on-demand); il proxy ora inoltra i blocchi tool_reference. Vale dalla prossima chat: è un'opzione d'avvio", def: false },
   { k: "cc_subagent_small", t: "switch", l: "Subagent su LLM piccolo",
     d: "con tool search attiva i subagent (Explore, general-purpose, ...) girano sull'LLM piccolo: il prefill dei sub-task non pesa sul grande. Ignorato se la tool search è spenta", def: true },
+  { k: "cc_max_file_gb", t: "num", l: "Dimensione massima file",
+    d: "Un comando che scrive un file più grande viene fermato: evita che un programma in loop riempia il disco. 0 = nessun limite.", def: 20, unit: "GB" },
   { k: "kb_dir", t: "text", pick: "dir", l: "Knowledge base",
     d: "cartella globale aggiunta a Claude Code con --add-dir; vuoto = disattivata", def: "" },
   { sect: "Studio" },

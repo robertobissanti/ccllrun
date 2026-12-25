@@ -213,6 +213,10 @@
       "Sous-agents sur petit LLM",
       "Avec tool search active, les sous-agents utilisent le petit LLM : le prefill des sous-tâches ne pèse pas sur le grand. Ignoré si tool search est désactivée."
     ],
+    "cc_max_file_gb": [
+      "Taille maximale des fichiers",
+      "Une commande qui écrit un fichier plus grand est arrêtée : un programme en boucle ne peut pas remplir le disque. 0 = aucune limite."
+    ],
     "kb_dir": [
       "Knowledge base",
       "Dossier global ajouté à Claude Code. Vide signifie désactivé."

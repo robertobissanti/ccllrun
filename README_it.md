@@ -108,6 +108,7 @@ Qwen4 (`general.architecture = qwen4exp`) richiede llama.cpp ≥ 1.1.0 (consigli
 - **Sampling**: il GGUF consiglia `temp 1.0, top_p 0.95, top_k 20`; ccllrun usa questi al posto del generico `--temp 0.6`. `extra_big_flags` ha comunque la precedenza (es. `--temp 0.3`).
 - **Ragionamento**: il template supporta `reasoning_effort` = `off`/`low`/`high`/`xhigh`. Si imposta con la chiave `reasoning_effort` (`off` diventa `--reasoning off`; ccllrun non invia mai `reasoning_effort=off` da solo, che fa fallire il template con *Conflicting thinking settings*).
 - **Effort**: llama.cpp traduce l'effort di Claude Code (`effortLevel`, `/effort`) nel `reasoning_effort` del template, quindi ccllrun imposta `CLAUDE_CODE_EFFORT_LEVEL` da `reasoning_effort` (`""` → `high`, `off` → non inviato) invece di ereditare un `effortLevel` globale: con `low` Qwen4 quasi non ragiona. Il proxy sposta i livelli che il template non ha sul più vicino elencato in `/props` dell'upstream (`medium` → `high`, `max` → `xhigh`) e toglie l'effort se l'upstream lo rifiuta.
+- **Effort per chat (Studio)**: il menu sotto il prompt elenca i livelli dichiarati dal template caricato e vale solo per quella chat. Il template scrive l'effort in testa al prompt, quindi cambiarlo a metà chat fa rielaborare una volta tutta la cronologia: conviene sceglierlo all'inizio.
 - **MTP**: il modello ha un layer MTP; `spec_mtp: true` attiva `--spec-type draft-mtp`. Il guadagno misurato su M1 Ultra è piccolo (~57,8 vs 56,5 tok/s), quindi è spento di default.
 
 Config minima:
@@ -251,7 +252,9 @@ L'app **non viene distribuita già compilata**: la costruisci tu con `make`. È 
 > Ricompilare dopo ogni `git pull` è comunque buona pratica: `make` aggiorna anche le copie di `server.py`, `ccllrun` e della web UI incorporate nell'app.
 
 - **Chat** = Claude Code headless nella cartella di progetto che scegli (la prima è il cwd, le altre vanno in `--add-dir`). La conversazione prosegue con `--resume`. Da un browser remoto/LAN il picker naviga il filesystem del **Mac server**, non il disco del dispositivo client: usa una cartella sincronizzata (per esempio kDrive) oppure monta le cartelle del client sul server via SMB, così compaiono sotto `/Volumes`.
-- **Permessi**: selettore per chat (*modifiche file* / *tutto consentito* / *solo piano*). In modalità normale, quando Claude vuole eseguire un comando non coperto compare una **card di approvazione** con il comando esatto: *Consenti* (una volta), *Consenti sempre* (salva la regola, es. `Bash(gcc:*)`, in `.claude/settings.local.json` del progetto), *Nega*. Nelle sessioni LAN, le card di approvazione sono legate al turno di chat che le ha create, quindi un altro browser non vede e non approva quella richiesta in sospeso.
+- **Permessi**: selettore per chat (*modifiche file* / *tutto consentito* / *solo piano*). In modalità normale, quando Claude vuole eseguire un comando non coperto compare una **card di approvazione** con il comando esatto: *Consenti* (una volta), *Consenti sempre* (salva la regola, es. `Bash(gcc:*)`, in `.claude/settings.local.json` del progetto), *Nega*. Nelle sessioni LAN, le card di approvazione sono legate al turno di chat che le ha create, quindi un altro browser non vede e non approva quella richiesta in sospeso. Se nessuno risponde entro 10 minuti il **turno finisce** (comandi in background compresi), invece di lasciare che il modello provi altro: scrivi «continua» per riprendere. Le regole salvate non coprono i comandi che scrivono in modo visibile fuori dalla cartella del progetto (es. `echo x > /tmp/f`): Studio mostra la card ogni volta.
+- **Risultati dei tool**: ogni riga di comando o tool in chat si apre e mostra il comando esatto e il suo output (di quelli lunghi restano inizio e fine); i comandi Bash falliti si aprono da soli.
+- **Stato in tempo reale** sopra il prompt, come nella CLI: tempo trascorso, token generati e fase in corso, es. `(6s · ↓ 386 token · ragiona con effort alto)`. Funziona anche con *Token live* spento: quell'interruttore decide solo se mostrare il testo mentre arriva.
 - **Markdown** nelle risposte (interruttore in Config → Studio); la copia restituisce sempre il markdown originale.
 - **Formule LaTeX** nelle risposte tramite MathJax vendorizzato (`$...$`, `$$...$$`, `\(...\)`, `\[...\]`), renderizzate offline come SVG.
 - **Comandi slash** con autocompletamento: `/context`, `/memory`, `/compact`, `/cost`, `/init`, più i comandi custom del progetto.
@@ -320,6 +323,7 @@ Precedenza (dal più debole al più forte): **default interni → `~/.ccllrun/co
 | `cc_max_output_tokens` | — | — | 32000 | output massimo di Claude Code |
 | `cc_tool_search` | — | — | `false` | attiva la tool search di Claude Code (prefill più veloce con molti server MCP; opzione d'avvio) |
 | `cc_subagent_small` | — | — | `true` | con tool search attiva, i subagent girano sul modello small (`CLAUDE_CODE_SUBAGENT_MODEL`) |
+| `cc_max_file_gb` | — | — | 20 | dimensione massima (GiB) di ogni file scritto da Claude Code e dai suoi comandi; un processo in loop viene fermato prima di riempire il disco (`0` = nessun tetto; alzalo per scaricare da Claude modelli più grandi) |
 | `studio_markdown` | — | — | `true` | rendering markdown nella chat di Studio |
 | `studio_autostart` | — | — | `true` | Studio avvia lo stack all'apertura |
 | `studio_lan_enabled` | — | — | `false` | espone Studio sulla LAN al prossimo avvio; usare solo su reti fidate |
@@ -363,6 +367,7 @@ La tabella sopra è un elenco piatto; questa sezione spiega il ragionamento diet
 | `CCRUN_KEEP_THINKING` | 1 | rimanda a llama.cpp il ragionamento passato del modello (il template di Qwen4 se lo aspetta; quei token sono gia' nella KV cache, quindi il prefisso continua a combaciare); `0` lo toglie come prima. Ignorato in modalità MLX/OpenAI |
 | `CCRUN_REPEAT_LIMIT` | 3 | chiamate tool identiche con lo stesso risultato, consecutive, oltre le quali le ripetizioni vengono collassate (il modello vede solo le prime 2 e una nota per cambiare approccio); `< 2` disattiva |
 | `CCRUN_REPEAT_BREAK` | 6 | ripetizioni identiche in coda allo storico oltre le quali il proxy chiude il turno da sé invece di chiamare il modello; `0` disattiva |
+| `CCRUN_CRASH_HINT` | 1 su macOS | quando un comando muore per un segnale (`trace trap`, `Segmentation fault`…), il primo risultato di questo tipo riceve una nota che indica al modello il crash report di macOS e `lldb`; `0` disattiva |
 
 ### Variabili d'ambiente di Studio
 

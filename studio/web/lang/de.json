@@ -213,6 +213,10 @@
       "Subagenten auf kleinem LLM",
       "Bei aktiver Tool search laufen Subagenten auf dem kleinen LLM: das Prefill der Teilaufgaben belastet das große nicht. Ohne Tool search wirkungslos."
     ],
+    "cc_max_file_gb": [
+      "Maximale Dateigröße",
+      "Ein Befehl, der eine größere Datei schreibt, wird gestoppt, damit ein Programm in einer Endlosschleife nicht die Festplatte füllt. 0 = kein Limit."
+    ],
     "kb_dir": [
       "Knowledge base",
       "Globaler Ordner für Claude Code. Leer bedeutet deaktiviert."

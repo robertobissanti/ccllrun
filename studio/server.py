@@ -43,6 +43,7 @@ import shlex
 import shutil
 import signal
 import socket
+import subprocess
 import sys
 from urllib.parse import parse_qs, quote_plus, urlparse
 from pathlib import Path
@@ -125,6 +126,7 @@ DEFAULTS = {
     "studio_lan_enabled": False,
     "cc_tool_search": False,
     "cc_subagent_small": True,
+    "cc_max_file_gb": 20,
     # Reasoning effort per modello ("" = default del modello) / spec decoding MTP.
     "reasoning_effort": "", "reasoning_effort_small": "",
     "spec_mtp": False,
@@ -346,7 +348,8 @@ async def api_status(request):
         "big": {"up": big_health is not None, "port": big_port, "alias": cfg.get("model_big"),
                 "pid": pid_alive("llama-big.pid"),
                 "ctx": (big_props or {}).get("default_generation_settings", {}).get("n_ctx"),
-                "reasoning_effort": cfg.get("reasoning_effort") or "", "spec_mtp": bool(cfg.get("spec_mtp")),
+                "reasoning_effort": cfg.get("reasoning_effort") or "",
+                "effort_levels": effort_levels(cfg, big_props), "spec_mtp": bool(cfg.get("spec_mtp")),
                 "facts": big_facts,
                 "model_path": (big_props or {}).get("model_path") or (big_mlx if backend == "mlx-lm" else big_gguf)},
         "small": {"up": small_health is not None, "port": small_port, "alias": cfg.get("model_small"),
@@ -355,7 +358,8 @@ async def api_status(request):
                   "batch": (sb := cfg.get("batch_small") or cfg.get("batch", DEFAULTS.get("batch"))),
                   "ubatch": cfg.get("ubatch_small") or sb,
                   "parallel": cfg.get("parallel_small") or cfg.get("parallel", DEFAULTS.get("parallel")),
-                  "cache_reuse": cfg.get("cache_reuse_small") or cfg.get("cache_reuse", DEFAULTS.get("cache_reuse")),
+                  "cache_reuse": (cfg.get("cache_reuse", DEFAULTS["cache_reuse"])      # 0 e' un valore valido
+                                  if cfg.get("cache_reuse_small") in (None, "") else cfg["cache_reuse_small"]),
                   "reasoning_effort": cfg.get("reasoning_effort_small") or cfg.get("reasoning_effort") or "",
                   "facts": small_facts,
                   "model_path": (small_props or {}).get("model_path") or (small_mlx if backend == "mlx-lm" else small_gguf)},
@@ -682,12 +686,90 @@ SESSION_TOOL_SEARCH = {}            # session_id -> bool (valore al primo turno)
 # La richiesta resta qui in attesa finche' la GUI risponde via /api/perm/reply.
 PERM_PENDING = {}    # id -> {"event": asyncio.Event, "reply": dict|None, "info": dict}
 PERM_SEQ = 0
+# Attesa massima di una risposta. Alla scadenza il TURNO finisce: con un semplice
+# "deny" il modello provava un comando diverso, e con l'utente assente andava avanti
+# per ore (18 richieste da 10 minuti). permtool.py ha un timeout piu' lungo.
+PERM_TIMEOUT = float(os.environ.get("STUDIO_PERM_TIMEOUT", "600"))
+PERM_TURNS = {}      # token -> turno in corso: proc, closed (motivo), closing (Event), tree
+
+
+def perm_interrupt(reason):
+    """Deny + interrupt: Claude Code chiude il turno senza richiamare il modello."""
+    return {"behavior": "deny", "interrupt": True, "message": f"Turno interrotto: {reason}."}
+
+
+def close_perm_turn(token, reason):
+    """Chiude il turno: scioglie le altre card in attesa e fotografa i processi,
+    cosi' api_claude puo' fermare anche i comandi rimasti in background."""
+    turn = PERM_TURNS.get(token)
+    if turn and not turn["closed"]:
+        turn["closed"] = reason
+        turn["tree"] = process_tree(turn["proc"].pid)
+        turn["closing"].set()
+    for e in PERM_PENDING.values():
+        if token and e["token"] == token and e["reply"] is None:
+            e["reply"] = perm_interrupt(reason)
+            e["event"].set()
+
+
+def process_tree(pid=None, known=()):
+    """{(pid, data di avvio)} di `pid`, dei processi `known` ancora vivi e di tutti i
+    discendenti. Il Bash tool di Claude Code gira in un process group suo: ne'
+    proc.kill() ne' killpg() lo raggiungono. La data di avvio smaschera i pid riusati."""
+    try:
+        out = subprocess.run(["ps", "-axo", "pid=,ppid=,lstart="], capture_output=True,
+                             text=True, timeout=5, env={**os.environ, "LC_ALL": "C"}).stdout
+    except Exception:
+        return set()
+    start, kids = {}, {}
+    for line in out.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) == 3:
+            start[int(parts[0])] = parts[2].strip()
+            kids.setdefault(int(parts[1]), []).append(int(parts[0]))
+    todo = [p for p, st in known if start.get(p) == st]
+    if pid in start:
+        todo.append(pid)
+    found = set()
+    while todo:
+        p = todo.pop()
+        if p in start and (p, start[p]) not in found:
+            found.add((p, start[p]))
+            todo += kids.get(p, [])
+    return found
+
+
+def kill_tree(proc, known=()):
+    """Uccide claude e tutti i discendenti, piu' quelli gia' fotografati in `known`
+    (dopo l'uscita di claude non risultano piu' suoi figli)."""
+    root = proc.pid if proc.returncode is None else None
+    # Prima si congela tutto, rileggendo finche' non compaiono figli nuovi: un processo
+    # fermo non puo' ne' lanciarne altri ne' uscire (e liberare il pid) prima del KILL.
+    targets = set()
+    for _ in range(10):
+        new = process_tree(root, set(known) | targets) - targets
+        if not new:
+            break
+        targets |= new
+        for pid, _start in new:
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGSTOP)
+    if root:
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+    for pid, _start in targets:
+        if pid != proc.pid:
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGKILL)
 
 
 async def api_perm_ask(request):
     # chiamata da permtool.py (localhost), non dalla GUI: niente CSRF
     global PERM_SEQ
     data = await request.json()
+    turn = PERM_TURNS.get(data.get("token") or "")
+    if turn and turn["closed"]:       # turno gia' chiuso: niente altre card
+        return web.json_response(perm_interrupt(turn["closed"]))
     if data.get("cwd") and already_allowed(data["cwd"], data.get("tool_name") or "", data.get("input") or {}):
         return web.json_response({"behavior": "allow", "updatedInput": data.get("input") or {}})
     PERM_SEQ += 1
@@ -701,9 +783,13 @@ async def api_perm_ask(request):
                       "input": data.get("input") or {}, "cwd": data.get("cwd") or ""}}
     PERM_PENDING[pid] = entry
     try:
-        await asyncio.wait_for(entry["event"].wait(), timeout=600)
+        await asyncio.wait_for(entry["event"].wait(), timeout=PERM_TIMEOUT)
     except asyncio.TimeoutError:
-        entry["reply"] = {"behavior": "deny", "message": "nessuna risposta dalla GUI (timeout)"}
+        if entry["reply"] is None:    # la risposta puo' arrivare insieme alla scadenza
+            reason = (f"nessuna risposta alla richiesta di permesso ({entry['info']['tool_name']}) "
+                      f"entro {PERM_TIMEOUT / 60:g} minuti")
+            entry["reply"] = perm_interrupt(reason)
+            close_perm_turn(entry["token"], reason)
     finally:
         PERM_PENDING.pop(pid, None)
     reply = entry["reply"] or {"behavior": "deny", "message": "annullato"}
@@ -799,6 +885,73 @@ def project_allow_rules(cwd):
         return []
 
 
+# Commands whose path arguments are written (or deleted) / comandi che scrivono gli argomenti.
+_WRITERS = {"tee", "cp", "mv", "rm", "rmdir", "mkdir", "touch", "ln", "install", "rsync",
+            "dd", "truncate", "chmod", "chown", "unzip", "tar"}
+_SAFE_SINKS = {"/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty"}
+
+
+def writes_outside(command, cwd):
+    """True se il comando scrive (o potrebbe scrivere) fuori dalla cartella del progetto:
+    redirezioni, comandi in _WRITERS, `-o file`, `of=file`. Segue i `cd`. Nel dubbio
+    (variabili, ~, glob, sintassi non analizzabile) risponde True: meglio una card in
+    piu'. Non puo' sapere cosa scrive un programma dal suo interno."""
+    text = strip_heredocs(command).replace("\n", " ; ")
+    try:
+        lex = shlex.shlex(text, posix=True, punctuation_chars=True)
+        lex.whitespace_split, lex.commenters = True, ""
+        toks = list(lex)
+    except ValueError:
+        return True
+    root = os.path.realpath(cwd)
+    base = root                         # None = cartella corrente sconosciuta
+
+    def outside(path):
+        if path in _SAFE_SINKS:
+            return False
+        if not path or re.search(r"[$~*?`\[{]", path) or (base is None and not path.startswith("/")):
+            return True
+        full = os.path.realpath(os.path.join(base or "/", path))
+        return full != root and not full.startswith(root.rstrip("/") + "/")
+
+    name, prev, i = "", "", 0
+    while i < len(toks):
+        t = toks[i]
+        i += 1
+        if t.startswith("#") and "\n" in command:
+            return True                 # commento: puo' nascondere le righe dopo
+        if t and set(t) <= set("();<>|&"):
+            if ">" in t:
+                target = toks[i] if i < len(toks) else ""
+                i += 1
+                if not (t.endswith(">&") and re.fullmatch(r"\d+|-", target)) and outside(target):
+                    return True
+            elif "<" in t:
+                i += 1                  # input: solo lettura
+            else:
+                if name == "cd" and prev == "cd":
+                    base = None         # cd senza argomenti: home
+                name = prev = ""
+            continue
+        if not name:
+            if t in _SHELL_KEYWORDS or re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t):
+                continue
+            name = os.path.basename(t)
+            if name in ("pushd", "popd"):
+                base = None
+        elif name == "cd":
+            base = None if outside(t) else os.path.realpath(os.path.join(base or "/", t))
+        elif prev in ("-o", "--output") or t.startswith(("of=", "--output=")):
+            if outside(t.split("=", 1)[-1]):
+                return True
+        elif re.match(r"-o.", t) and outside(t[2:]) and "/" in t:
+            return True
+        elif name in _WRITERS and not t.startswith("-") and outside(t):
+            return True
+        prev = t
+    return False
+
+
 def already_allowed(cwd, tool_name, tool_input):
     """True if the project's saved rules already cover this request. Claude Code may
     not reload settings.local.json in the middle of a turn, so Studio answers itself
@@ -812,6 +965,8 @@ def already_allowed(cwd, tool_name, tool_input):
     command = str((tool_input or {}).get("command", ""))
     if "`" in command or "<(" in command or ">(" in command:
         return False                # backtick / process substitution: chiedi sempre
+    if writes_outside(command, cwd):
+        return False                # una regola sul nome del comando non copre dove scrive
     names = bash_command_names(command)
     return bool(names) and all(f"Bash({n}:*)" in allow for n in names)
 
@@ -856,6 +1011,18 @@ async def api_perm_reply(request):
                           "message": "L'utente ha negato il permesso da ccllrun Studio."}
     entry["event"].set()
     return web.json_response({"ok": True, "saved_rule": saved})
+
+
+EFFORT_LEVELS = ("minimal", "low", "medium", "high", "xhigh", "max")
+
+
+def effort_levels(cfg, props) -> list:
+    """Livelli di effort selezionabili in chat: quelli dichiarati dal template in /props.
+    Vuoto con --reasoning off (llama.cpp rifiuta qualsiasi livello) o se non dichiarati."""
+    if cfg.get("reasoning_effort") == "off":
+        return []
+    raw = ((props or {}).get("chat_template_caps") or {}).get("reasoning_effort_levels")
+    return [lv for lv in EFFORT_LEVELS if isinstance(raw, list) and lv in raw]
 
 
 def cc_effort_level(cfg) -> str:
@@ -934,12 +1101,16 @@ async def api_claude(request):
     if (cfg.get("backend", "llama.cpp") == "llama.cpp" and cfg.get("ctx_big")
             and not env.get("CLAUDE_CODE_MAX_CONTEXT_TOKENS")):
         env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] = str(cfg["ctx_big"])
+    # effort scelto in chat: vince su config e ambiente (il proxy lo adatta comunque
+    # ai livelli dell'upstream). Con --reasoning off resta spento.
+    if data.get("effort") in EFFORT_LEVELS and cfg.get("reasoning_effort") != "off":
+        env["CLAUDE_CODE_EFFORT_LEVEL"] = data["effort"]
     perm_mode = data.get("permission_mode") or "acceptEdits"
     cmd = [CLAUDE_BIN, "-p", "--output-format", "stream-json", "--verbose",
            "--permission-mode", perm_mode]
     # token in tempo reale: --include-partial-messages aggiunge eventi
-    # stream_event con i delta (thinking_delta/text_delta). Opt-in dalla GUI
-    # (switch "Token live"): aumenta il traffico, quindi solo se richiesto.
+    # stream_event con i delta (thinking_delta/text_delta). La GUI li chiede
+    # sempre: servono al contatore dei token ("Token live" decide solo se mostrare il testo).
     if data.get("partial"):
         cmd += ["--include-partial-messages"]
     # Con tool search attiva, nel system prompt del big vanno i NOMI dei server
@@ -975,6 +1146,11 @@ async def api_claude(request):
     for d in add_dirs:
         cmd += ["--add-dir", d]
 
+    # Tetto alla dimensione di ogni file scritto da claude e dai suoi comandi: un
+    # programma in loop con l'output rediretto ha riempito il disco (150 GB in 10 min).
+    # Superato il tetto il kernel ferma il processo (SIGXFSZ). Stessa regola nel launcher.
+    cmd = file_limit_prefix(cfg) + cmd
+
     async with CLAUDE_SEM:
         try:
             proc = await asyncio.create_subprocess_exec(
@@ -985,48 +1161,82 @@ async def api_claude(request):
                 limit=STREAM_LINE_LIMIT)   # un evento stream-json = una riga, anche enorme
         except FileNotFoundError:
             return web.json_response({"ok": False, "error": f"claude non trovato ({CLAUDE_BIN})"}, status=500)
-        proc.stdin.write(prompt.encode())
-        await proc.stdin.drain()
-        proc.stdin.write_eof()
+        turn = {"proc": proc, "closed": "", "closing": asyncio.Event(), "tree": set()}
+        if perm_token:
+            PERM_TURNS[perm_token] = turn
         # stderr va drenato IN PARALLELO a stdout: se claude riempie il pipe
         # (64 KB) mentre leggiamo solo stdout, il processo si blocca (deadlock)
         stderr_task = asyncio.ensure_future(proc.stderr.read())
-
-        resp = web.StreamResponse()
-        resp.headers["Content-Type"] = "application/x-ndjson"
-        if perm_token:
-            resp.headers["X-Perm-Token"] = perm_token
-        await resp.prepare(request)
+        guard_task = asyncio.ensure_future(turn_guard(request, turn, perm_token))
         try:
-            while True:
-                line = await proc.stdout.readline()
-                if not line:
-                    break
-                await resp.write(line)
-            await proc.wait()
-            if proc.returncode != 0:
-                err = (await stderr_task).decode(errors="replace")[-1500:]
-                await resp.write((json.dumps({"type": "studio_error",
-                    "error": f"claude è uscito con codice {proc.returncode}: {err.strip()}"}) + "\n").encode())
-            else:
-                stderr_task.cancel()
-        except (ConnectionResetError, asyncio.CancelledError):
-            proc.kill()       # il client ha chiuso (stop / pagina ricaricata): non lasciare orfani
-            stderr_task.cancel()
-            raise
-        except Exception as exc:
-            # any other failure (e.g. a line over the limit): never leave an orphan
-            # claude behind and tell the UI why, instead of a bare "Load failed".
-            # qualunque altro errore: niente claude orfani e messaggio chiaro alla UI
-            proc.kill()
-            stderr_task.cancel()
+            proc.stdin.write(prompt.encode())
+            with contextlib.suppress(ConnectionError):   # claude gia' uscito: lo dice il codice d'uscita
+                await proc.stdin.drain()
+            proc.stdin.close()
+
+            resp = web.StreamResponse()
+            resp.headers["Content-Type"] = "application/x-ndjson"
+            if perm_token:
+                resp.headers["X-Perm-Token"] = perm_token
+            await resp.prepare(request)
             try:
-                await resp.write((json.dumps({"type": "studio_error",
-                    "error": f"lettura dello stream di claude fallita: {exc}"}) + "\n").encode())
-            except Exception:
-                pass
-        await resp.write_eof()
-        return resp
+                while True:
+                    line = await proc.stdout.readline()
+                    if not line:
+                        break
+                    await resp.write(line)
+                await proc.wait()
+                error = ""
+                if turn["closed"]:      # l'interrupt fa uscire claude con codice 1: spiega il motivo vero
+                    error = f"turno interrotto: {turn['closed']}. Scrivi «continua» per riprendere."
+                elif proc.returncode != 0:
+                    err = (await stderr_task).decode(errors="replace")[-1500:]
+                    error = f"claude è uscito con codice {proc.returncode}: {err.strip()}"
+            except (ConnectionResetError, asyncio.CancelledError):
+                raise
+            except Exception as exc:
+                # any other failure (e.g. a line over the limit): tell the UI why,
+                # instead of a bare "Load failed". / messaggio chiaro alla UI
+                error = f"lettura dello stream di claude fallita: {exc}"
+            if error:
+                await resp.write((json.dumps({"type": "studio_error", "error": error}) + "\n").encode())
+            await resp.write_eof()
+            return resp
+        finally:
+            # comunque finisca il turno: niente claude orfani ne' comandi in background
+            guard_task.cancel()
+            stderr_task.cancel()
+            if proc.returncode is None or turn["tree"]:
+                kill_tree(proc, turn["tree"])
+            close_perm_turn(perm_token, "il turno e' finito")
+            PERM_TURNS.pop(perm_token, None)
+
+
+def file_limit_prefix(cfg):
+    """Prefisso di comando che applica cc_max_file_gb (0 = nessun tetto)."""
+    try:
+        gb = int(cfg.get("cc_max_file_gb") if cfg.get("cc_max_file_gb") not in (None, "") else DEFAULTS["cc_max_file_gb"])
+    except (TypeError, ValueError):
+        gb = DEFAULTS["cc_max_file_gb"]
+    if gb <= 0 or not Path("/bin/bash").is_file():
+        return []
+    # bash conta in blocchi da 1024 byte; un limite ereditato piu' basso resta valido
+    return ["/bin/bash", "-c", 'ulimit -f "$0" 2>/dev/null; exec "$@"', str(gb * 1024 * 1024)]
+
+
+async def turn_guard(request, turn, token):
+    """Ferma il turno quando il client se ne va (Stop, pagina chiusa) o il permesso
+    scade. Serve un controllo attivo: con una card in attesa claude non scrive nulla,
+    quindi il ciclo di api_claude non si accorgerebbe della disconnessione."""
+    while True:
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(turn["closing"].wait(), timeout=1)
+            await asyncio.sleep(5)              # claude chiude da se' con l'interrupt
+            break
+        if request.transport is None or request.transport.is_closing():
+            close_perm_turn(token, "il client si e' disconnesso")
+            break
+    kill_tree(turn["proc"], turn["tree"])       # stdout si chiude e api_claude esce
 
 
 # ============================================================================

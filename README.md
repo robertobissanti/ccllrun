@@ -108,6 +108,7 @@ Qwen4 (`general.architecture = qwen4exp`) needs llama.cpp ≥ 1.1.0 (1.1.1 recom
 - **Sampling**: the GGUF recommends `temp 1.0, top_p 0.95, top_k 20`; ccllrun uses those instead of its generic `--temp 0.6`. `extra_big_flags` still wins (e.g. `--temp 0.3`).
 - **Reasoning**: the template supports `reasoning_effort` = `off`/`low`/`high`/`xhigh`. Set it with the `reasoning_effort` key (`off` maps to `--reasoning off`; ccllrun never sends `reasoning_effort=off` alone, which makes the template fail with *Conflicting thinking settings*).
 - **Effort**: llama.cpp maps Claude Code's effort (`effortLevel`, `/effort`) to the template's `reasoning_effort`, so ccllrun sets `CLAUDE_CODE_EFFORT_LEVEL` from `reasoning_effort` (`""` → `high`, `off` → not sent) instead of inheriting a global `effortLevel` — with `low` Qwen4 barely reasons. The proxy fits levels the template lacks to the nearest one listed in the upstream's `/props` (`medium` → `high`, `max` → `xhigh`) and drops the effort if the upstream rejects it.
+- **Effort per chat (Studio)**: the menu under the prompt lists the levels the loaded template declares and applies to that chat only. The template writes the effort at the very top of the prompt, so changing it mid-chat reprocesses the whole history once: pick it at the start.
 - **MTP**: the model has one MTP layer; `spec_mtp: true` enables `--spec-type draft-mtp`. Measured gain on M1 Ultra is small (~57.8 vs 56.5 tok/s), so it is off by default.
 
 Minimal config:
@@ -251,7 +252,9 @@ The app is **not distributed pre-built**: you compile it yourself with `make`. T
 > Rebuilding after every `git pull` is good practice anyway: `make` also refreshes the app's embedded copies of `server.py`, `ccllrun` and the web UI.
 
 - **Chat** = headless Claude Code in the project folder you pick (first folder is the cwd, the others go to `--add-dir`). The conversation continues with `--resume`. On a remote/LAN browser the folder picker browses the **server Mac** filesystem, not the client device: use a synced folder (for example kDrive) or mount client folders on the server via SMB so they appear under `/Volumes`.
-- **Permissions**: per-chat selector (*file edits* / *allow everything* / *plan only*). In normal mode, when Claude wants to run an uncovered command an **approval card** appears with the exact command: *Allow* (once), *Always allow* (saves the rule, e.g. `Bash(gcc:*)`, into the project's `.claude/settings.local.json`), *Deny*. In LAN sessions, approval cards are tied to the chat turn that created them, so another browser does not see or approve that turn's pending permission request.
+- **Permissions**: per-chat selector (*file edits* / *allow everything* / *plan only*). In normal mode, when Claude wants to run an uncovered command an **approval card** appears with the exact command: *Allow* (once), *Always allow* (saves the rule, e.g. `Bash(gcc:*)`, into the project's `.claude/settings.local.json`), *Deny*. In LAN sessions, approval cards are tied to the chat turn that created them, so another browser does not see or approve that turn's pending permission request. If nobody answers within 10 minutes the **turn ends** (background commands included) instead of letting the model try something else: write "continue" to resume. Saved rules do not cover commands that visibly write outside the project folder (e.g. `echo x > /tmp/f`): Studio shows the card every time.
+- **Tool results**: every command or tool line in the chat expands to show the exact command and its output (long outputs keep head and tail); failed Bash commands open by themselves.
+- **Live status** above the prompt, like the CLI: elapsed time, generated tokens and current phase, e.g. `(6s · ↓ 386 token · ragiona con effort alto)`. It works with *Token live* off too: that switch only decides whether the text is shown as it arrives.
 - **Markdown** in replies (toggle in Config → Studio); copying always returns the original markdown.
 - **LaTeX math** in replies through vendored MathJax (`$...$`, `$$...$$`, `\(...\)`, `\[...\]`), rendered offline as SVG.
 - **Slash commands** with autocomplete: `/context`, `/memory`, `/compact`, `/cost`, `/init`, plus the project's custom commands.
@@ -320,6 +323,7 @@ Precedence (weakest to strongest): **built-in defaults → `~/.ccllrun/config.js
 | `cc_max_output_tokens` | — | — | 32000 | Claude Code max output |
 | `cc_tool_search` | — | — | `false` | enable Claude Code tool search (faster prefill with many MCP servers; startup option) |
 | `cc_subagent_small` | — | — | `true` | with tool search on, subagents run on the small model (`CLAUDE_CODE_SUBAGENT_MODEL`) |
+| `cc_max_file_gb` | — | — | 20 | max size (GiB) of any single file written by Claude Code and its commands; a runaway process is stopped before it fills the disk (`0` = no cap; raise it to download larger models from Claude) |
 | `studio_markdown` | — | — | `true` | markdown rendering in Studio's chat |
 | `studio_autostart` | — | — | `true` | Studio starts the stack on launch |
 | `studio_lan_enabled` | — | — | `false` | expose Studio on the LAN on the next launch; use only on trusted networks |
@@ -363,6 +367,7 @@ The config table above is a flat list; this section explains the reasoning behin
 | `CCRUN_KEEP_THINKING` | 1 | replay the model's past reasoning to llama.cpp (Qwen4's template expects it; the tokens are already in the KV cache, so the prefix keeps matching); `0` strips it as before. Ignored in MLX/OpenAI mode |
 | `CCRUN_REPEAT_LIMIT` | 3 | identical tool call + result in a row after which the repeats are collapsed (the model sees only the first 2 plus a note to change approach); `< 2` disables |
 | `CCRUN_REPEAT_BREAK` | 6 | identical repeats at the end of the history after which the proxy ends the turn itself instead of calling the model; `0` disables |
+| `CCRUN_CRASH_HINT` | 1 on macOS | when a command dies from a signal (`trace trap`, `Segmentation fault`…), the first such result gets a one-time note pointing the model to the macOS crash report and `lldb`; `0` disables |
 
 ### Studio environment variables
 

@@ -15,6 +15,10 @@ import sys
 import urllib.request
 
 PORT = int(os.environ.get("STUDIO_PORT", "8770"))
+# Piu' lungo di PERM_TIMEOUT in server.py (600 s): deve scadere prima il server,
+# che sa dire "l'utente non ha risposto". Con due timeout uguali vinceva questo e il
+# modello leggeva "Studio non raggiungibile", lo scambiava per un guasto e riprovava.
+ASK_TIMEOUT = 660
 
 
 def ask(args):
@@ -29,10 +33,13 @@ def ask(args):
         f"http://127.0.0.1:{PORT}/api/perm/ask", data=payload,
         headers={"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=600) as r:
+        with urllib.request.urlopen(req, timeout=ASK_TIMEOUT) as r:
             return json.load(r)
     except Exception as exc:
-        return {"behavior": "deny", "message": f"Studio non raggiungibile: {exc}"}
+        # nessuno puo' approvare: interrupt chiude il turno invece di far riprovare
+        return {"behavior": "deny", "interrupt": True,
+                "message": f"Nessuno puo' rispondere alla richiesta di permesso ({exc}). "
+                           "Non e' un errore del comando: non riprovare."}
 
 
 def main():
