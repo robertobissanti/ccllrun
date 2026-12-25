@@ -9,7 +9,7 @@ Local server responsibilities:
   - start/stop the stack through the `ccllrun` script (`servers` / `stop`)
   - read/write ~/.ccllrun/config.json
   - expose ~/.ccllrun/*.log
-  - reverse-proxy /v1 to the big llama-server for UI chat and optional LAN
+  - reverse-proxy /v1 to proxy.py for optional LAN
     access, while keeping the engine itself bound to 127.0.0.1
 
 Env:
@@ -35,6 +35,7 @@ import asyncio
 import contextlib
 import glob
 import html
+import ipaddress
 from html.parser import HTMLParser
 import json
 import os
@@ -74,7 +75,7 @@ def bootstrap_venv():
 
 
 try:
-    from aiohttp import web, ClientSession, ClientTimeout
+    from aiohttp import web, ClientError, ClientSession, ClientTimeout
 except ImportError:
     if __name__ != "__main__":
         raise
@@ -1412,9 +1413,26 @@ def _set_winsize(fd, rows, cols):
         pass
 
 
+def is_own_mac(request):
+    """True only for a page opened on this machine at a loopback address.
+
+    WebSockets ignore CORS and the csrf value is public, so any web site open in the browser
+    could ask for a shell: Host and Origin must be ours too (this also stops DNS rebinding).
+    Solo questa macchina: un sito qualsiasi aperto nel browser non deve avere una shell."""
+    try:
+        if not ipaddress.ip_address(request.remote or "").is_loopback:
+            return False
+        host = urlparse(f"//{request.host}").hostname
+    except ValueError:
+        return False
+    origin = request.headers.get("Origin")
+    return host in ("127.0.0.1", "localhost", "::1") and origin in (None, f"http://{request.host}")
+
+
 async def api_term(request):
-    # l'handshake WS non porta header custom da fetch(): autorizziamo via query
-    # token uguale all'header CSRF (origine comunque localhost-only)
+    if not is_own_mac(request):
+        raise web.HTTPForbidden(text="il terminale e' disponibile solo sul computer che esegue Studio")
+    # l'handshake WS non porta header custom da fetch(): token in query, come l'header CSRF
     if request.query.get("csrf") != "ccllrun-studio":
         raise web.HTTPForbidden(text="missing csrf token")
     if not HAS_PTY:
@@ -1737,7 +1755,7 @@ async def api_research_search(request):
         return web.json_response({"ok": False, "error": "query vuota"}, status=400)
     limit = max(1, min(12, int(request.query.get("limit", "8"))))
     url = "https://duckduckgo.com/html/?q=" + quote_plus(q)
-    headers = {"User-Agent": "ccllrun-Studio/0.1.1 (+local research)"}
+    headers = {"User-Agent": "ccllrun-Studio/0.1.2 (+local research)"}
     try:
         async with ClientSession(timeout=ClientTimeout(total=15)) as s:
             async with s.get(url, headers=headers) as r:
@@ -1762,7 +1780,7 @@ async def api_research_fetch(request):
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
         return web.json_response({"ok": False, "error": "URL non valido"}, status=400)
-    headers = {"User-Agent": "ccllrun-Studio/0.1.1 (+local research)"}
+    headers = {"User-Agent": "ccllrun-Studio/0.1.2 (+local research)"}
     try:
         async with ClientSession(timeout=ClientTimeout(total=20)) as s:
             async with s.get(url, headers=headers, max_redirects=5) as r:
@@ -1781,7 +1799,7 @@ async def api_research_fetch(request):
 # 7. MODELS / modelli locali e download da Hugging Face
 # ============================================================================
 # -------------------------------------------------------- Hugging Face models
-HF_HEADERS = {"User-Agent": "ccllrun-Studio/0.1.1"}
+HF_HEADERS = {"User-Agent": "ccllrun-Studio/0.1.2"}
 
 
 def safe_repo_id(repo):
@@ -2251,26 +2269,51 @@ async def api_logs(request):
     return web.json_response({"ok": True, "lines": tail})
 
 
-# ------------------------------------------- reverse proxy /v1 -> big engine
-async def v1_proxy(request):
+# --------------------------------------------------- reverse proxy /v1 -> proxy.py
+V1_SKIP = {"host", "content-length", "transfer-encoding", "accept-encoding", "content-encoding",
+           "connection"}
+
+
+async def v1_forward(request):
     cfg = load_config()
-    upstream = f"http://127.0.0.1:{cfg.get('big_port', 8001)}/{request.match_info['tail']}"
-    body = await request.read()
-    headers = {k: v for k, v in request.headers.items()
-               if k.lower() in ("content-type", "accept", "authorization")}
+    upstream = f"http://127.0.0.1:{cfg.get('proxy_port') or 8765}{request.path_qs}"
+    headers = {k: v for k, v in request.headers.items() if k.lower() not in V1_SKIP}
+    # Streamed, not read(): PDFs can exceed the app limit; proxy.py has its own (1 GB).
+    # Inoltrato man mano: i PDF possono superare il limite dell'app.
+    body = request.content if request.body_exists else None
+    if body is not None and request.content_length is not None:
+        headers["Content-Length"] = str(request.content_length)
+    resp = None
     try:
         async with ClientSession(timeout=ClientTimeout(total=None, sock_connect=5)) as s:
-            async with s.request(request.method, upstream, data=body or None, headers=headers) as up:
-                resp = web.StreamResponse(status=up.status)
-                ct = up.headers.get("Content-Type", "application/json")
-                resp.headers["Content-Type"] = ct
+            async with s.request(request.method, upstream, data=body, headers=headers) as up:
+                resp = web.StreamResponse(status=up.status, headers={
+                    k: v for k, v in up.headers.items() if k.lower() not in V1_SKIP})
                 await resp.prepare(request)
                 async for chunk in up.content.iter_any():
                     await resp.write(chunk)
                 await resp.write_eof()
                 return resp
-    except Exception as exc:
-        return web.json_response({"error": {"message": f"engine non raggiungibile: {exc}"}}, status=502)
+    except (ClientError, OSError) as exc:
+        if resp is not None:        # risposta gia' iniziata: un secondo JSON la romperebbe
+            raise
+        return web.json_response({"type": "error", "error": {
+            "type": "api_error", "message": f"proxy non raggiungibile: {exc}"}}, status=502)
+
+
+async def v1_proxy(request):
+    """/v1 for LAN clients (Claude Code or OpenAI-style), through proxy.py like the CLI.
+
+    If the client leaves, the upstream request is dropped too, or the model would go on
+    reading the prompt for nobody. / Se il client chiude, si ferma anche il modello."""
+    work = asyncio.ensure_future(v1_forward(request))
+    try:
+        while not (await asyncio.wait({work}, timeout=1))[0]:
+            if request.transport is None:
+                raise asyncio.CancelledError
+        return work.result()
+    finally:
+        work.cancel()
 
 
 # ============================================================================

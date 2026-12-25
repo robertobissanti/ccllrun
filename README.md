@@ -7,7 +7,7 @@
 **Claude Code on local models. No cloud inference.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.1.1-d97757)](https://github.com/robertobissanti/ccllrun/releases/latest)
+[![Version](https://img.shields.io/badge/version-0.1.2-d97757)](https://github.com/robertobissanti/ccllrun/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/robertobissanti/ccllrun/total?label=downloads&color=success)](https://github.com/robertobissanti/ccllrun/releases)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows%20(WSL2)-black)](#requirements)
 [![100% Local](https://img.shields.io/badge/AI-100%25%20local-success)](#)
@@ -39,7 +39,7 @@ ccllrun Studio (:8770) ─── native dashboard: headless chat, status, config
 
 Inference stays on your machine: prompts, files and replies go to the local models, and by default every server listens on `127.0.0.1` only. Network access is needed for what you ask for — Studio's *Ricerca* page (web search through DuckDuckGo), its *Modelli* page (Hugging Face), remote MCP servers, and the web tools or commands Claude Code runs — and for the first-run setup.
 
-Current Studio version: **0.1.1 (0.1.1)**. Author/contact: **Roberto Bissanti** — [roberto.bissanti@gmail.com](mailto:roberto.bissanti@gmail.com). License: **MIT**.
+Current Studio version: **0.1.2 (0.1.2)**. Author/contact: **Roberto Bissanti** — [roberto.bissanti@gmail.com](mailto:roberto.bissanti@gmail.com). License: **MIT**.
 
 ## Download
 
@@ -279,21 +279,37 @@ On launch, Studio starts the stack automatically (big + small + proxy), just lik
 - **MCP servers** (*Server MCP*): graphical or raw-JSON editor for `~/.ccllrun/mcp_servers.json` (Studio-only extra servers). The global servers from `~/.claude.json` — which every Claude Code session loads, Studio chats included — are shown below in a **read-only** card: they are managed with `claude mcp` from the terminal, and `~/.claude.json` stays the single source of truth. A Studio server with the same name as a global one shows a warning, since it overrides the global definition in Studio chats. Local command MCPs and remote URL MCPs are injected into the next Studio chat without restarting the stack. With LAN access enabled, all remote users share the same server-side MCP configuration and permissions.
 - **Settings** (*Impostazioni*): graphical (or raw JSON) editor for `~/.ccllrun/config.json`, with Basic/Advanced sections, localized labels/tooltips (`it`, `en`, `es`, `fr`, `de`, `pt`) and explicit units for token/slot values. The UI uses "large LLM" and "small LLM" labels even though the underlying config keys remain `big` and `small`. After changing server parameters: Restart.
 - **Live logs** for big/small/proxy.
-- **Info** page with version 0.1.1, author email, copyright and MIT license.
+- **Info** page with version 0.1.2, author email, copyright and MIT license.
 - **Models** (*Modelli*): search GGUF and MLX models on Hugging Face, download files with progress and set them as large or small LLM.
 - **Research** (*Ricerca*): search the web, open the sources and attach excerpts to the chat.
 - **Skills**: the local skills and commands available to the chat.
-- **Side panel**: file preview and a terminal, next to the chat.
+- **Side panel**: file preview and a terminal, next to the chat. The terminal opens only on the computer that runs Studio.
 - **No accidental stops**: reloading the UI or clicking *Ferma*, *Riavvia*, or *Riavvia Studio* asks for confirmation while a reply is in progress.
 
 ### LAN access
 
 The Status page has a **LAN access** toggle (config key `studio_lan_enabled`). By default, every ccllrun service binds to `127.0.0.1`, so it is reachable only from the Mac it runs on. When you flip the toggle, a **↻ Restart Studio** button appears: it restarts only the Studio server (the models keep running) so it can re-bind to `0.0.0.0`, exposing the following to your local network:
 
-- **The dashboard**: any device on your network (another Mac, an iPad, a phone) can open `http://<mac-ip>:8770` and get the full Studio UI — chat, status, config, logs, file preview and the built-in terminal.
-- **The large LLM's API** (llama.cpp): Studio forwards `/v1` to the large LLM server, so an OpenAI-compatible client can use `http://<mac-ip>:8770/v1` as its base URL. This path does not go through `proxy.py`: there is no small-LLM routing, PDF conversion or embeddings, and Claude Code on another machine **cannot** use it yet. From another device, use Claude Code through Studio's chat.
+- **The dashboard**: any device on your network (another Mac, an iPad, a phone) can open `http://<mac-ip>:8770` and get the full Studio UI — chat, status, config, logs and file preview. The built-in terminal is the exception: it works only on the Mac that runs Studio.
+- **The inference API**: Studio forwards `/v1` to the local proxy (`proxy.py`, which itself stays bound to `127.0.0.1`). Claude Code on another machine can therefore use your models, with the same small-LLM routing, PDF conversion and prompt cache as on the Mac; OpenAI-compatible clients can use `http://<mac-ip>:8770/v1` as their base URL. The model servers are never exposed directly.
 
-**Warning: there is no authentication.** Anyone on the network can chat with your models, read your files and logs, change your configuration and **open a terminal on your Mac** — meaning they can run any command as your user. Enable LAN access only on trusted networks; leave it off (the default, "localhost only") anywhere else.
+On the other machine, use the `model_big`, `model_small` and `ctx_big` values from your configuration:
+
+```bash
+ANTHROPIC_BASE_URL=http://<mac-ip>:8770 \
+ANTHROPIC_AUTH_TOKEN=sk-local \
+ANTHROPIC_MODEL=qwen-big \
+ANTHROPIC_DEFAULT_HAIKU_MODEL=small-fast \
+CLAUDE_CODE_MAX_CONTEXT_TOKENS=98304 \
+CLAUDE_CODE_ATTRIBUTION_HEADER=0 \
+claude
+```
+
+`98304` is the default `ctx_big`. If `parallel` is greater than 1, divide it by the number of slots; with MLX, use the model's own context.
+
+Files and commands stay on the machine where Claude Code runs; only the inference happens on the Mac. With one parallel slot, requests from several clients wait their turn and compete for the same prompt cache.
+
+**Warning: there is no authentication.** Anyone on the network can chat with your models, read your files and logs, change your configuration and **have Claude Code run commands on your Mac** as your user, from Studio's chat. Blocking the terminal does not prevent that. Enable LAN access only on trusted networks; leave it off (the default, "localhost only") anywhere else.
 
 The Status page is intentionally operational: if the stack is only partially alive, or if stale processes are still bound to the expected ports, Studio asks ccllrun to clean up and restart the whole stack instead of trusting an inconsistent state. This is important for local inference, where a single stuck server can make the UI look alive while Claude Code cannot actually work.
 
@@ -476,7 +492,6 @@ After changing server parameters: `ccllrun stop` and restart (or Studio → Stat
 ## Roadmap
 
 - [ ] **Memory estimate in the *Modelli* page**: show whether a model fits on the machine (weights + KV cache at the chosen context) before downloading it.
-- [ ] Claude Code from another machine through Studio's LAN access.
 - [ ] On-the-fly model switching without restarting the stack.
 - [ ] Native Studio window on Linux (the CLI and Studio as a web app already work there).
 

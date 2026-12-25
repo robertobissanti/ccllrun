@@ -1186,7 +1186,7 @@
       <div class="aboutIcon"><span class="brandMount" aria-hidden="true"></span></div>
       <div class="aboutTitle">ccllrun Studio</div>
       <div class="aboutMeta">
-        <div>Versione 0.1.1 (0.1.1)</div>
+        <div>Versione 0.1.2 (0.1.2)</div>
         <div>© 2026 Roberto Bissanti</div>
         <div><a href="mailto:roberto.bissanti@gmail.com">roberto.bissanti@gmail.com</a></div>
         <div><a href="https://github.com/robertobissanti/ccllrun" target="_blank" rel="noopener">github.com/robertobissanti/ccllrun</a></div>
@@ -2365,6 +2365,11 @@ let wpTerm = null, wpTermWS = null, wpFit = null;
 function mountTerminal(s) {
   const body = $("#wpBody");
   const cwd = s.dirs[0] || "";
+  if (!["127.0.0.1", "localhost", "[::1]"].includes(location.hostname)) {   // stessa regola di is_own_mac()
+    body.classList.remove("term");
+    body.innerHTML = `<div class="wpEmpty">Per sicurezza il terminale funziona solo sul computer che esegue Studio.</div>`;
+    return;
+  }
   if (typeof Terminal === "undefined") {
     body.classList.remove("term");
     body.innerHTML = `<div class="wpEmpty">Terminale non disponibile (xterm non caricato).</div>`;
